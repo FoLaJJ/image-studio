@@ -1,0 +1,42 @@
+<p class="section-description">{{ t('这里的设置会显示在登录页、侧边栏和浏览器标题。') }}</p>
+<div class="appearance-grid">
+  <form class="card appearance-form" method="post" action="{{ url_for('change',tab='appearance') }}">{{ hidden() }}
+    <h2>{{ t('网站名称') }}</h2>
+    <p class="small-text">{{ t('最多 8 个字，留空保持当前名称。') }}</p>
+    <label>{{ t('名称') }}<input name="site_name" value="{{ appearance.site_name }}" maxlength="{{ site_name_limit }}" placeholder="{{ t('图像工作室') }}"></label>
+    <div class="form-actions"><button class="button primary" name="action" value="save">{{ t('保存名称') }}</button></div>
+  </form>
+  <form class="card appearance-form" method="post" action="{{ url_for('change',tab='appearance') }}" enctype="multipart/form-data">{{ hidden() }}
+    <h2>{{ t('登录页图片') }}</h2>
+    <p class="small-text">{{ t('建议使用横向图片，PNG、JPEG 或 WebP，不超过 8 MB。') }}</p>
+    <div class="appearance-preview">{% if appearance.login_cover %}<img src="{{ url_for('site_cover', v=appearance.login_cover) }}" alt="{{ t('当前登录页图片') }}">{% else %}<img src="{{ url_for('static', filename='cover.jpg') }}" alt="{{ t('默认登录页图片') }}">{% endif %}</div>
+    <label>{{ t('更换图片') }}<input type="file" name="cover" accept="image/png,image/jpeg,image/webp"></label>
+    <div class="form-actions"><button class="button primary" name="action" value="save">{{ t('上传并保存') }}</button></div>
+  </form>
+  <form class="card appearance-form" method="post" action="{{ url_for('change',tab='appearance') }}" enctype="multipart/form-data">{{ hidden() }}
+    <h2>{{ t('站点图标') }}</h2>
+    <p class="small-text">{{ t('显示在品牌名称左侧，建议使用正方形图片。') }}</p>
+    <div class="appearance-preview icon-preview">{% if appearance.site_icon %}<img src="{{ url_for('site_icon', v=appearance.site_icon) }}" alt="{{ t('当前站点图标') }}">{% else %}<span class="mark" aria-hidden="true"></span>{% endif %}</div>
+    <label>{{ t('更换图标') }}<input type="file" name="icon" accept="image/png,image/jpeg,image/webp"></label>
+    <div class="form-actions"><button class="button primary" name="action" value="save">{{ t('上传并保存') }}</button></div>
+  </form>
+  <form class="card appearance-form" method="post" action="{{ url_for('change',tab='appearance') }}" enctype="multipart/form-data">{{ hidden() }}
+    <h2>{{ t('浏览器图标') }}</h2>
+    <p class="small-text">{{ t('显示在浏览器标签页，建议使用正方形图片。') }}</p>
+    <div class="appearance-preview icon-preview">{% if appearance.site_favicon %}<img src="{{ url_for('site_favicon', v=appearance.site_favicon) }}" alt="{{ t('当前浏览器图标') }}">{% else %}<img src="{{ url_for('static', filename='favicon.ico') }}" alt="{{ t('默认浏览器图标') }}">{% endif %}</div>
+    <label>{{ t('更换浏览器图标') }}<input type="file" name="favicon" accept="image/png,image/jpeg,image/webp"></label>
+    <div class="form-actions"><button class="button primary" name="action" value="save">{{ t('上传并保存') }}</button></div>
+  </form>
+  <form class="card appearance-form" method="post" action="{{ url_for('change',tab='appearance') }}" enctype="multipart/form-data">{{ hidden() }}
+    <h2>{{ t('头像') }}</h2>
+    <p class="small-text">{{ t('显示在侧边栏账号和用户列表，建议使用正方形图片。') }}</p>
+    <div class="appearance-preview icon-preview">{% if appearance.site_avatar %}<img src="{{ url_for('site_avatar', v=appearance.site_avatar) }}" alt="{{ t('当前头像') }}">{% else %}{{ avatar() }}{% endif %}</div>
+    <label>{{ t('更换头像') }}<input type="file" name="avatar" accept="image/png,image/jpeg,image/webp"></label>
+    <div class="form-actions"><button class="button primary" name="action" value="save">{{ t('上传并保存') }}</button></div>
+  </form>
+</div>
+<div class="appearance-reset">
+  {% for target, label, shown in (('cover', t('恢复默认登录页图片'), appearance.login_cover), ('icon', t('恢复默认图标'), appearance.site_icon), ('favicon', t('恢复默认浏览器图标'), appearance.site_favicon), ('avatar', t('恢复默认头像'), appearance.site_avatar)) %}
+  {% if shown %}<form method="post" action="{{ url_for('change',tab='appearance') }}" data-confirm="{{ t('确定恢复默认图片？') }}">{{ hidden() }}<input type="hidden" name="action" value="reset"><input type="hidden" name="target" value="{{ target }}"><button class="link danger">{{ label }}</button></form>{% endif %}
+  {% endfor %}
+</div>

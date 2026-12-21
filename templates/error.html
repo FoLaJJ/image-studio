@@ -1,0 +1,2 @@
+{% extends "base.html" %}
+{% block content %}<div class="card error-card"><h1>{{ message|translate }}</h1><a class="button secondary" href="{{ url_for('workspace' if g.user else 'auth') }}">{{ t('返回工作台') if g.user else t('返回登录') }}</a></div>{% endblock %}

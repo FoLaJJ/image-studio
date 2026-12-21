@@ -1,0 +1,22 @@
+<div class="collection-toolbar"><div><h2>{{ t('提示词示例') }} <span class="count-label">{{ examples|length }}</span></h2><p class="subtle">{{ t('用封面查看示例，点击编辑管理提示词与图片。') }}</p></div><button type="button" class="button primary" data-dialog="example-new" data-title="{{ t('新增提示词示例') }}">{{ t('新增示例') }}</button></div>
+<div class="admin-example-grid">
+{% for row in examples %}{% set cover = row.image or row.before_image %}
+<article class="card admin-example-card {{ 'is-paused' if not row.active }}">
+  <button type="button" class="admin-example-cover" data-dialog="example-{{ row.id }}" data-title="{{ t('编辑提示词示例') }}" aria-label="编辑{{ row.title }}">{% if cover %}<img src="{{ url_for('example_image',example_id=row.id,slot='after' if row.image else 'before',variant='preview-v1',v=cover) }}" alt="{{ row.title }}" loading="lazy" decoding="async">{% else %}<span class="cover-placeholder" aria-hidden="true">▧</span><span>{{ t('暂无封面') }}</span>{% endif %}<span class="cover-mode">{{ t('图生图') if row.mode=='edit' else t('文生图') }}</span></button>
+  <div class="admin-example-content"><div class="collection-card-title"><h3 title="{{ row.title }}">{{ row.title }}</h3><span class="status-pill {{ 'done' if row.active else 'paused' }}">{{ t('启用') if row.active else t('停用') }}</span></div><p class="prompt-excerpt">{{ row.prompt }}</p><div class="collection-card-footer"><span class="small-text">{{ (row.before_image is not none)|int + (row.image is not none)|int }} {{ t('张图片') }}</span><button type="button" class="button secondary" data-dialog="example-{{ row.id }}" data-title="{{ t('编辑提示词示例') }}">{{ t('编辑示例') }}</button></div></div>
+</article>
+{% else %}<div class="card collection-empty"><h3>{{ t('添加第一条提示词示例') }}</h3><p class="subtle">{{ t('配上示例图，方便用户选择和创作。') }}</p><button type="button" class="button primary" data-dialog="example-new" data-title="{{ t('新增提示词示例') }}">{{ t('新增示例') }}</button></div>{% endfor %}
+</div>
+{% for row in [none]+examples %}
+<template id="example-{{ row.id if row else 'new' }}">
+<form class="example-edit" method="post" action="{{ url_for('change',tab='examples') }}" enctype="multipart/form-data">{{ hidden(row) }}
+  <div class="fields"><label>{{ t('标题') }}<input name="title" value="{{ row.title if row else '' }}" maxlength="90" required></label><label>{{ t('创作方式') }}<select name="mode" data-example-mode><option value="text">{{ t('文生图') }}</option><option value="edit" {{ 'selected' if row and row.mode=='edit' }}>{{ t('图生图') }}</option></select></label></div>
+  <label>{{ t('提示词') }}<textarea name="prompt" rows="5" maxlength="6000" required>{{ row.prompt if row else '' }}</textarea></label>
+  <div class="example-upload-grid">
+    <div class="upload-slot" data-before-slot {{ 'hidden' if not row or row.mode!='edit' }}>{{ example_slot(row,'before',true) }}<label>{{ t('生成前图片') }}<input name="before_image" type="file" accept="image/png,image/jpeg,image/webp"></label>{% if row and row.before_image %}<label class="check"><input type="checkbox" name="remove_before_image" value="1">{{ t('移除生成前图片') }}</label>{% endif %}</div>
+    <div class="upload-slot">{{ example_slot(row,'after',true) }}<label>{{ t('生成后图片') }}<input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label>{% if row and row.image %}<label class="check"><input type="checkbox" name="remove_image" value="1">{{ t('移除生成后图片') }}</label>{% endif %}</div>
+  </div>
+  <p class="small-text">{{ t('图片可留空，每张最多 8 MB。') }}</p>{{ active(row) }}{{ actions(row) }}
+</form>
+</template>
+{% endfor %}

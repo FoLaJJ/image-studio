@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% from 'ui.html' import job_detail, status_badge, example_slot, avatar with context %}
+{% set section_title = {'channels':t('生图渠道'),'users':t('用户管理'),'jobs':t('生图任务'),'billing':t('用量统计'),'moderation':t('内容审核'),'examples':t('示例管理'),'appearance':t('网站样式')}[tab] %}
+{% block title %}{{ section_title }} {{ t('·') }} {{ site_name() }}{% endblock %}
+{% block body_class %}admin-page{% endblock %}
+{% macro hidden(row=None) -%}
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="hidden" name="id" value="{{ row.id if row else 0 }}">{%- endmacro %}
+{% macro active(row) -%}
+<label class="check"><input type="checkbox" name="active" value="1" {{ 'checked' if not row or row.active }}> {{ t('启用') }}</label>{%- endmacro %}
+{% macro actions(row) -%}
+<div class="form-actions"><button type="submit" class="button primary">{{ t('保存') }}</button>
+{% if row %}<button type="submit" class="link danger" name="action" value="delete" formnovalidate data-confirm="{{ t('确定删除？') }}">{{ t('删除') }}</button>{% endif %}</div>{%- endmacro %}
+{% block content %}
+<header class="page-heading admin-heading"><div><p class="breadcrumb">{{ t('管理后台') }}</p><h1>{{ section_title }}</h1></div></header>
+{% if tab == 'channels' %}
+<p class="section-description">{{ t('按供应商查看模型。展开模型可分别修改接口、能力与计价。') }}</p>
+{% for row, capability in [(none, none)] %}{% include '_channel_card.html' %}{% endfor %}
+{% if channel_groups %}
+<div class="channel-tools">
+  <button type="button" class="button secondary" data-bulk-toggle aria-expanded="false" aria-controls="channel-bulk-form" hidden>{{ t('批量管理') }}</button>
+  <button type="button" class="button secondary" data-dialog="model-display-settings" data-title="{{ t('模型显示顺序') }}">{{ t('排序与默认模型') }}</button>
+</div>
+<template id="model-display-settings">
+  <form method="post" action="{{ url_for('change', tab=tab) }}">{{ hidden() }}
+    <label>{{ t('默认模型') }}<select name="default_model">
+      <option value="0">{{ t('自动选择列表第一项') }}</option>
+      {% for row, capability in channels if row.active %}<option value="{{ row.id }}" {{ 'selected' if row.id|string == default_model }}>{{ row.title }} · {{ row.vendor or t('其他渠道') }}</option>{% endfor %}
+    </select></label>
+    <p class="subtle">{{ t('排序值越小越靠前。相同排序值按供应商和添加顺序排列。') }}</p>
+    <div class="model-order-list">
+      {% for row, capability in channels %}<label class="model-order-row"><span><strong>{{ row.title }}</strong><small>{{ row.vendor or t('其他渠道') }}{% if not row.active %} {{ t('· 已停用') }}{% endif %}</small></span><input name="rank_{{ row.id }}" type="number" min="0" max="99999" value="{{ row.sort_order }}" aria-label="{{ row.title }} 排序值" required></label>{% endfor %}
+    </div>
+    <button class="button primary" name="action" value="display_order">{{ t('保存显示设置') }}</button>
+  </form>
+</template>
+<form id="channel-bulk-form" class="channel-bulk-form" method="post" action="{{ url_for('bulk_channels') }}" data-channel-bulk hidden>
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <div class="channel-bulk-copy">
+    <label class="check" hidden><input type="checkbox" data-select-all aria-label="{{ t('选择全部模型') }}"></label>
+    <div><strong>{{ t('批量管理') }}</strong><span data-selection-count role="status">{{ t('尚未选择模型') }}</span></div>
+  </div>
+  <div class="channel-bulk-actions">
+    <button class="button secondary" name="action" value="enable">{{ t('启用') }}</button>
+    <button class="button secondary" name="action" value="disable">{{ t('停用') }}</button>
+    <button class="button danger-outline" name="action" value="delete">{{ t('删除') }}</button>
+  </div>
+</form>
+{% for vendor, members in channel_groups %}
+<section class="channel-vendor">
+  <label class="check channel-group-select" hidden><input type="checkbox" data-select-group aria-label="选择 {{ vendor }} 分组的全部模型"></label>
+  <button type="button" class="button secondary vendor-add" data-add-vendor-model aria-label="在 {{ vendor }} 下新增模型">{{ t('＋ 新增模型') }}</button>
+  <details class="vendor-details" open>
+    <summary class="channel-vendor-summary"><strong>{{ vendor }}</strong><span>{{ members|length }} {{ t('个模型') }}</span></summary>
+    <div class="vendor-models">{% for row, capability in members %}{% include '_channel_card.html' %}{% endfor %}</div>
+  </details>
+</section>
+{% endfor %}
+{% else %}<p class="empty-note">{{ t('暂无渠道，展开上方表单添加模型。') }}</p>{% endif %}
+{% elif tab in ('users', 'jobs') %}
+{% if tab == 'users' %}{% include '_user_settings.html' %}
+<h2 class="user-list-heading">{{ t('用户列表') }}</h2>
+{% else %}
+<form class="card retention-toolbar" method="post" action="{{ url_for('change',tab='storage') }}">{{ hidden() }}
+  <label for="retention-days">{{ t('图片保留') }}</label><div class="retention-days"><input id="retention-days" type="number" min="0" max="365" name="days" value="{{ retention }}" required><span>{{ t('天') }}</span></div>
+  <span class="small-text">{{ t('0 为永久保留，到期清理图片，统计记录保留') }}</span>
+  <label class="check"><input type="checkbox" name="apply_existing" value="1">{{ t('应用到现有图片') }}</label><button class="button secondary">{{ t('保存') }}</button>
+</form>
+{% endif %}
+<form class="data-filter" method="get" action="{{ url_for('admin') }}">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  {% if tab=='jobs' %}<select name="status" data-picker aria-label="{{ t('任务状态') }}">{% for code,label in [('',t('全部状态')),('queued',t('排队中')),('running',t('生成中')),('done',t('已完成')),('failed',t('失败'))] %}<option value="{{ code }}" {{ 'selected' if code==status }}>{{ t(label) }}</option>{% endfor %}</select>{% endif %}
+  <input type="search" name="q" value="{{ q }}" maxlength="254" aria-label="{{ t('搜索') }}" placeholder="{{ t('搜索邮箱或模型') if tab=='jobs' else t('搜索用户邮箱') }}"><button class="button secondary">{{ t('搜索') }}</button>
+</form>
+{% set records = users if tab=='users' else jobs %}
+<div class="data-card"><div class="table-scroll" tabindex="0" role="region" aria-label="{{ t('数据表，可左右滚动') }}">
+<table class="data-table {{ 'jobs-table' if tab=='jobs' else '' }}">
+  {% if tab == 'users' %}
+  <thead><tr><th>{{ t('用户') }}</th><th>{{ t('角色') }}</th><th>{{ t('状态') }}</th><th>{{ t('积分') }}</th><th>{{ t('注册时间') }}</th><th>{{ t('操作') }}</th></tr></thead>
+  <tbody>{% for row in records[:50] %}
+  <tr><td><div class="table-identity">{{ avatar() }}<strong>{{ row.email }}</strong></div></td><td><span class="role-badge {{ 'role-admin' if row.role=='admin' else ('role-operator' if admin_permissions(row) else 'role-user') }}"><span aria-hidden="true">{{ '◆' if row.role=='admin' else '●' }}</span>{{ t('管理员') if row.role=='admin' else t('普通用户') }}</span>{% if row.role=='user' and admin_permissions(row) %}<small class="role-caption">{{ t('后台协管 ·') }} {{ admin_permissions(row)|length }} {{ t('项权限') }}</small>{% endif %}</td><td><span class="status-pill {{ 'failed' if row.banned else 'done' }}">{{ t('已封禁') if row.banned else t('正常') }}</span></td><td class="number">{{ row.points }}</td><td class="subtle">{{ row.created | date }}</td><td><button type="button" class="button secondary" data-dialog="user-{{ row.id }}" data-title="{{ t('用户操作') }}">{{ t('操作') }}</button></td></tr>
+  {% else %}<tr><td colspan="6" class="table-empty">{{ t('暂无匹配用户') }}</td></tr>{% endfor %}</tbody>
+  {% else %}
+  <thead><tr><th>{{ t('结果') }}</th><th>{{ t('用户 / 提示词') }}</th><th>{{ t('模型') }}</th><th>{{ t('状态') }}</th><th>{{ t('时间') }}</th><th>{{ t('操作') }}</th></tr></thead>
+  <tbody>{% for row in records[:50] %}
+  <tr><td><div class="result-cell">{% if row.image %}<button type="button" class="table-preview image-trigger" data-dialog="task-{{ row.id }}" data-title="{{ t('生图任务详情') }}" aria-label="{{ t('查看图片') }}"><img src="{{ url_for('output_image',job_id=row.id, variant='preview-v1') }}" decoding="async" alt="{{ t('生成结果') }}" loading="lazy"></button>{% else %}<span class="no-thumbnail">—</span>{% endif %}</div></td>
+    <td><strong>{{ row.email }}</strong><div class="table-prompt subtle">{{ t('用户已删除') if row.removed else row.prompt }}</div></td><td>{{ row.model_label }}<div class="small-text">{{ t('图生图') if row.mode=='edit' else t('文生图') }}</div></td><td>{{ status_badge(row) }}</td><td class="subtle">{{ row.created | date }}</td>
+    <td><div class="table-actions"><button type="button" class="button secondary" data-dialog="task-{{ row.id }}" data-title="{{ t('生图任务详情') }}">{{ t('详情') }}</button>
+      {% if row.status != 'running' and not row.removed %}<form method="post" action="{{ url_for('delete_job',job_id=row.id) }}" data-confirm="{{ t('删除该任务的提示词和图片文件？统计记录会保留。') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="page" value="{{ page }}"><button class="button danger">{{ t('删除') }}</button></form>{% endif %}</div></td></tr>
+  {% else %}<tr><td colspan="6" class="table-empty">{{ t('暂无匹配任务') }}</td></tr>{% endfor %}</tbody>
+  {% endif %}
+</table></div></div>
+{% if tab=='users' %}
+  {% for row in records[:50] %}
+  <template id="user-{{ row.id }}">
+    <h3>{{ row.email }}</h3><p class="subtle">{{ t('当前积分') }} {{ row.points }} · {{ t('已封禁') if row.banned else t('正常') }}</p>
+    <div class="detail-meta"><a class="button secondary" href="{{ url_for('admin',tab='jobs',q=row.email) }}">{{ t('查看生图任务') }}</a><a class="button secondary" href="{{ url_for('admin',tab='users',q=row.email,uid=row.id) }}#ledger">{{ t('积分流水') }}</a></div>
+    <form class="dialog-form" method="post" action="{{ url_for('change',tab='users') }}">{{ hidden(row) }}
+      <div class="fields"><label>{{ t('调整积分') }}<input type="number" name="amount" min="-1000000" max="1000000" required placeholder="{{ t('正数增加，负数扣除') }}"></label><label>{{ t('原因') }}<input name="reason" maxlength="160" required></label></div>
+      <div class="dialog-actions"><button class="button primary" name="action" value="credit">{{ t('保存积分') }}</button></div>
+    </form>
+    <form class="dialog-form" method="post" action="{{ url_for('change',tab='users') }}" data-confirm="{{ t('确定重设此用户的密码？其现有登录会话将失效。') }}">{{ hidden(row) }}
+      <h3>{{ t('修改管理员密码') if row.role=='admin' else t('重设密码') }}</h3>
+      {% if row.role=='admin' %}<label>{{ t('当前登录管理员的密码') }}<input type="password" name="current_password" autocomplete="current-password" maxlength="128" required></label><p class="small-text">{{ t('修改后，该账号的所有登录会话将失效。') }}</p>{% endif %}
+      <div class="fields"><label>{{ t('新密码') }}<input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><label>{{ t('确认新密码') }}<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" maxlength="128" required></label></div>
+      <div class="dialog-actions"><button class="button secondary" name="action" value="reset_password">{{ t('重设密码') }}</button></div>
+    </form>
+    {% if row.role=='user' %}
+    <form class="dialog-form" method="post" action="{{ url_for('change',tab='users') }}">{{ hidden(row) }}
+      <h3>{{ t('后台权限') }}</h3><p class="small-text">{{ t('勾选可管理的功能。用户管理、注册设置和积分任务仅限管理员；创作仍按普通用户扣除积分。') }}</p>
+      <fieldset class="permission-options"><legend class="sr-only">{{ t('可授权的后台功能') }}</legend>{% for key,label,icon in admin_nav if key!='users' %}<label class="check"><input type="checkbox" name="permissions" value="{{ key }}" {{ 'checked' if key in admin_permissions(row) }}>{{ t(label) }}</label>{% endfor %}</fieldset>
+      <div class="dialog-actions"><button class="button secondary" name="action" value="permissions">{{ t('保存权限') }}</button></div>
+    </form>
+    <form class="dialog-form" method="post" action="{{ url_for('change',tab='users') }}" data-confirm="{{ t('确定解除封禁？') if row.banned else t('确定封禁此用户？其现有会话将失效。') }}">{{ hidden(row) }}
+      <div class="dialog-actions"><button class="button danger" name="action" value="{{ 'unban' if row.banned else 'ban' }}">{{ t('解除封禁') if row.banned else t('封禁用户') }}</button></div>
+    </form>{% endif %}
+  </template>
+  {% endfor %}
+  {% if ledger is defined %}<section class="section" id="ledger"><div class="compact-heading"><h2>{{ t('积分流水') }}</h2><span class="small-text">{{ ledger_count }} {{ t('条记录') }}</span></div>
+  <div class="data-card"><div class="table-scroll" tabindex="0"><table class="data-table points-table"><thead><tr><th>{{ t('时间') }}</th><th>{{ t('原因') }}</th><th>{{ t('操作人') }}</th><th>{{ t('积分变动') }}</th><th>{{ t('余额') }}</th></tr></thead><tbody>
+  {% for item in ledger %}<tr><td>{{ item.created|date }}</td><td>{{ item.reason|translate }}</td><td>{{ item.actor_email or t('系统') }}</td><td class="number">{{ '%+d'|format(item.amount) }}</td><td class="number">{{ item.balance }}</td></tr>{% else %}<tr><td colspan="5" class="table-empty">{{ t('暂无积分流水。') }}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+  {% if ledger_pages>1 %}<nav class="pagination">{% if ledger_page>1 %}<a href="{{ url_for('admin',tab='users',q=q,uid=ledger_uid,ledger_page=ledger_page-1) }}#ledger">{{ t('上一页') }}</a>{% endif %}<span>{{ ledger_page }} / {{ ledger_pages }}</span>{% if ledger_page<ledger_pages %}<a href="{{ url_for('admin',tab='users',q=q,uid=ledger_uid,ledger_page=ledger_page+1) }}#ledger">{{ t('下一页') }}</a>{% endif %}</nav>{% endif %}</section>{% endif %}
+{% else %}{% for row in records[:50] %}{{ job_detail(row,true) }}{% endfor %}{% endif %}
+{% if (tab=='jobs' and job_total>0) or page>1 or has_next %}<nav class="pagination" aria-label="{{ t('管理列表分页') }}">{% if page>1 %}<a href="{{ url_for('admin',tab=tab,q=q,status=status,page=page-1) }}">{{ t('上一页') }}</a>{% endif %}{% if tab=='jobs' %}<span class="pagination-state">{{ t('共') }} {{ job_total }} {{ t('条记录') }} · {{ page }} / {{ job_pages }}</span>{% endif %}{% if has_next %}<a href="{{ url_for('admin',tab=tab,q=q,status=status,page=page+1) }}">{{ t('下一页') }}</a>{% endif %}</nav>{% endif %}
+{% elif tab == 'billing' %}
+<form class="report-filter" method="get" action="{{ url_for('admin') }}"><input type="hidden" name="tab" value="billing">
+  <label>{{ t('起始日期') }}<input type="date" name="start" value="{{ first }}"></label><label>{{ t('结束日期') }}<input type="date" name="end" value="{{ last }}"></label>
+  <label>{{ t('用户邮箱') }}<input type="search" name="q" value="{{ report_q }}" placeholder="{{ t('全部用户') }}"></label>
+  <label>{{ t('任务排序') }}<select name="order" data-picker aria-label="{{ t('任务排序') }}">{% for key,label in [('new',t('按日期 · 最新')),('old',t('按日期 · 最早')),('user',t('按用户')),('images',t('按图片数量'))] %}<option value="{{ key }}" {{ 'selected' if order==key }}>{{ t(label) }}</option>{% endfor %}</select></label>
+  <button class="button secondary">{{ t('查看') }}</button>
+</form>
+<div class="metrics">
+  <div class="card metric"><span>{{ t('生成图片') }}</span><strong>{{ cost_rows | sum(attribute='images') }}</strong></div>
+  {% for total in cost_totals %}<div class="card metric"><span>{{ t('已计价成本 ·') }} {{ total.currency }}</span><strong>{{ total.expense | money }}</strong></div>{% else %}<div class="card metric"><span>{{ t('已计价成本') }}</span><strong>—</strong></div>{% endfor %}
+</div>
+<section class="card section chart-card" data-chart='{{ chart | tojson }}'>
+  <div class="report-title"><h2>{{ t('每日趋势') }}</h2><div class="chart-controls"><select aria-label="{{ t('统计指标') }}" data-chart-metric><option value="images">{{ t('生成图片') }}</option><option value="USD">{{ t('成本 · USD') }}</option><option value="CNY">{{ t('成本 · CNY') }}</option></select><details class="chart-model-filter"><summary>{{ t('筛选模型') }}</summary><div>{% for series in chart_series %}<label><input type="checkbox" value="{{ series.key }}" checked>{{ series.label }}</label>{% endfor %}</div></details><select aria-label="{{ t('柱状图排列方式') }}" data-chart-layout><option value="stacked">{{ t('叠加') }}</option><option value="grouped">{{ t('并列') }}</option></select></div></div>
+  <canvas aria-label="{{ t('每日趋势柱状图') }}" role="img" data-chart-canvas></canvas><p class="small-text" data-chart-caption></p>
+</section>
+<section class="section"><h2>{{ t('用户排行') }}</h2>
+<div class="data-card report-table"><div class="table-scroll" tabindex="0" role="region" aria-label="{{ t('数据表，可左右滚动') }}"><table class="data-table"><thead><tr><th>{{ t('排名') }}</th><th>{{ t('邮箱') }}</th><th>{{ t('图片') }}</th><th>{{ t('任务') }}</th><th>{{ t('筛选') }}</th></tr></thead>
+<tbody>{% for user in leaders %}<tr><td>{{ loop.index }}</td><td><strong>{{ user.email }}</strong></td><td>{{ user.images }}</td><td>{{ user.jobs }}</td><td><a class="button secondary" href="{{ url_for('admin',tab='billing',q=user.email,start=first,end=last,order=order) }}">{{ t('查看该用户') }}</a></td></tr>{% else %}<tr><td colspan="5" class="table-empty">{{ t('暂无生成记录') }}</td></tr>{% endfor %}</tbody></table></div></div></section>
+<section class="section"><h2>{{ t('按渠道与模型') }}</h2>
+<p class="subtle">{{ t('显示成功任务的估算成本，失败请求的上游费用以中转站账单为准。') }}</p>
+<div class="data-card"><div class="table-scroll" tabindex="0" role="region" aria-label="{{ t('数据表，可左右滚动') }}"><table class="data-table">
+<thead><tr><th>{{ t('渠道 / 模型') }}</th><th>{{ t('图片 / 请求') }}</th><th>{{ t('未计价任务') }}</th><th>{{ t('输入 Token') }}</th><th>{{ t('缓存输入') }}</th><th>{{ t('图片输入') }}</th><th>{{ t('输出 Token') }}</th><th>{{ t('成本') }}</th></tr></thead>
+<tbody>{% for row in cost_rows %}<tr><td>{% if websites.get(row.channel_id) %}<a href="{{ websites[row.channel_id] }}" target="_blank" rel="noopener noreferrer"><strong>{{ row.vendor or row.model_label }} ↗</strong></a>{% else %}<strong>{{ row.vendor or row.model_label }}</strong>{% endif %}<div class="small-text">{{ row.model_id }}</div></td><td>{{ row.images }} / {{ row.calls }}</td><td>{{ row.jobs-row.priced }}</td><td>{{ row.input_tokens if row.input_tokens is not none else '—' }}</td><td>{{ row.cached_input_tokens if row.cached_input_tokens is not none else '—' }}</td><td>{{ row.image_input_tokens if row.image_input_tokens is not none else '—' }}</td><td>{{ row.output_tokens if row.output_tokens is not none else '—' }}</td><td>{{ row.expense | money }} {{ row.currency if row.expense is not none else '' }}</td></tr>{% else %}<tr><td colspan="8" class="table-empty">{{ t('暂无完成的生图任务') }}</td></tr>{% endfor %}</tbody></table></div></div></section>
+<section class="section"><h2>{{ t('任务明细') }}</h2>
+<div class="data-card report-table"><div class="table-scroll" tabindex="0" role="region" aria-label="{{ t('数据表，可左右滚动') }}"><table class="data-table"><thead><tr><th>{{ t('时间') }}</th><th>{{ t('邮箱') }}</th><th>{{ t('模型') }}</th><th>{{ t('图片 / 请求') }}</th><th>{{ t('成本') }}</th><th>{{ t('明细') }}</th></tr></thead>
+<tbody>{% for row in recent %}<tr><td>{{ row.finished | date }}</td><td>{{ row.email }}</td><td>{{ row.model_label }}</td><td>{{ row.image_count }} / {{ row.calls }}</td><td>{{ row.expense | money }} {{ row.currency if row.expense is not none else '' }}</td><td><button class="button secondary" type="button" data-dialog="task-{{ row.id }}" data-title="{{ t('任务用量') }}">{{ t('详情') }}</button></td></tr>
+{% else %}<tr><td colspan="6" class="table-empty">{{ t('暂无完成的任务') }}</td></tr>{% endfor %}</tbody></table></div></div>
+{% for row in recent %}{{ job_detail(row,true) }}{% endfor %}</section>
+{% elif tab == 'appearance' %}
+{% include '_appearance_admin.html' %}
+{% elif tab == 'moderation' %}
+{% include '_moderation_admin.html' %}
+{% elif tab == 'examples' %}
+{% include '_examples_admin.html' %}
+{% endif %}
+{% endblock %}

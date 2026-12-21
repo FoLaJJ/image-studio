@@ -1,0 +1,68 @@
+﻿<!doctype html>
+<html lang="{{ 'en' if language == 'en' else 'zh-CN' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ site_name() }}{% endblock %}</title>
+{% if site.site_favicon %}<link rel="icon" href="{{ url_for('site_favicon', v=site.site_favicon) }}">
+  <link rel="apple-touch-icon" href="{{ url_for('site_favicon', v=site.site_favicon) }}">
+  {% else %}<link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="{{ url_for('static', filename='favicon.ico', v=1) }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='studio-icon.png') }}">
+  {% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='studio.css', v='27') }}">
+  <script id="ui-catalog" type="application/json">{{ (english_catalog if language == 'en' else {})|tojson }}</script>
+  <script src="{{ url_for('static', filename='i18n.js', v='27') }}" defer></script>
+  <script src="{{ url_for('static', filename='studio.js', v='27') }}" defer></script>
+</head>
+{% from 'ui.html' import brand, avatar with context %}
+<body class="{% block body_class %}{% endblock %}{{ ' has-sidebar' if g.user else '' }}">
+{% block language_control %}{% include '_language.html' %}{% endblock %}
+{% if g.user %}
+{% set on_admin = request.endpoint == 'admin' %}
+{% set current_view = view | default('') %}
+<header class="mobile-bar">
+  {{ brand() }}
+  <button type="button" class="button secondary menu-button" aria-controls="sidebar" aria-expanded="false">{{ t('菜单') }}</button>
+</header>
+<aside class="sidebar" id="sidebar">
+  {{ brand(href=url_for('workspace'), css_class='sidebar-brand') }}
+  <nav aria-label="{{ t('站点导航') }}" class="sidebar-nav">
+    <p class="nav-label">{{ t('创作') }}</p>
+    {% for key, label, icon in [('create',t('生图工作台'),'◈'),('examples',t('提示词示例'),'▧'),('points',t('我的积分'),'◉')] %}
+    <a href="{{ url_for('workspace', view=key) if key != 'create' else url_for('workspace') }}" {% if current_view == key %}aria-current="page"{% endif %}><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>
+    {% endfor %}
+    {% if admin_permissions(g.user) %}
+    <p class="nav-label">{{ t('管理后台') }}</p>
+    {% for key, label, icon in admin_nav if can_manage(key) %}
+    <a href="{{ url_for('admin', tab=key) }}" {% if on_admin and tab == key %}aria-current="page"{% endif %}><span aria-hidden="true">{{ icon }}</span>{{ t(label) }}</a>
+    {% endfor %}
+    {% endif %}
+  </nav>
+  <div class="sidebar-account">
+    <div class="account-label">{{ avatar() }}<div class="account-id"><strong>{{ g.user.email }}</strong><span{% if g.user.role == 'user' %} data-account-points{% endif %}>{{ t('管理员') if g.user.role == 'admin' else (g.user.points ~ t(' 积分')) }}</span></div></div>
+    <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="logout-button"><span aria-hidden="true">↪</span>{{ t('退出登录') }}</button></form>
+  </div>
+</aside>
+{% endif %}
+<main class="{% block main_class %}wrap{% endblock %}">
+  {% block notices %}
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+  <p class="notice {{ category }}" role="status">{{ message|translate }}</p>
+  {% endfor %}
+  {% endblock %}
+  {% block content %}{% endblock %}
+</main>
+{% if g.user %}<dialog class="studio-dialog" id="studio-dialog" aria-labelledby="dialog-title">
+  <div class="dialog-head"><h2 id="dialog-title"></h2><button type="button" class="icon-button" data-close aria-label="{{ t('关闭') }}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+  <div class="dialog-content" id="dialog-content"></div>
+</dialog>
+<dialog class="studio-dialog editor-preview" id="editor-preview" aria-labelledby="editor-preview-title">
+  <div class="dialog-head"><h2 id="editor-preview-title">{{ t('图片预览') }}</h2><button type="button" class="icon-button" data-close aria-label="{{ t('返回编辑') }}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+  <div class="dialog-content" data-editor-preview-content></div>
+</dialog>
+<dialog class="studio-dialog confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+  <div class="dialog-head"><h2 id="confirm-title">{{ t('确认操作') }}</h2></div>
+  <div class="dialog-content"><p></p><form method="dialog" class="confirm-actions"><button class="button secondary" value="no" autofocus>{{ t('取消') }}</button><button class="button danger" value="yes">{{ t('确认') }}</button></form></div>
+</dialog>{% endif %}
+</body>
+</html>

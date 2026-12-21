@@ -1,0 +1,4 @@
+<details class="language-control">
+  <summary aria-label="Language / 语言"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><ellipse cx="10" cy="10" rx="3.5" ry="7.5"/><path d="M3 7.5h14M3 12.5h14"/></svg><span>{{ 'English' if language == 'en' else '简体中文' }}</span><svg class="language-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m5.5 3.5 5 4.5-5 4.5"/></svg></summary>
+  <form method="post" action="{{ url_for('set_language') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}"><button name="language" value="zh" lang="zh-CN" {{ 'aria-current=true' if language == 'zh' }}>简体中文<span aria-hidden="true">{{ '✓' if language == 'zh' else '' }}</span></button><button name="language" value="en" lang="en" {{ 'aria-current=true' if language == 'en' }}>English<span aria-hidden="true">{{ '✓' if language == 'en' else '' }}</span></button></form>
+</details>

@@ -1,0 +1,33 @@
+{% from 'ui.html' import job_detail with context %}
+{% if jobs %}
+<div class="gallery" aria-label="{{ t('我的生图记录') }}">
+  {% for job in jobs %}
+    <article class="card job {{ 'has-result' if job.image else 'awaiting-result' }}" data-job-id="{{ job.id }}">
+      {% if job.image %}<button class="job-media image-button image-trigger" type="button" data-dialog="task-{{ job.id }}" data-title="{{ t('生图详情') }}" aria-label="{{ t('查看生成结果') }}"><img src="{{ url_for('output_image', job_id=job.id, variant='preview-v1') }}" decoding="async" loading="lazy" alt="{{ t('生成结果') }}"></button>
+      {% else %}<div class="job-media job-state">{% if job.status in ('queued','running') %}<span class="spinner large" aria-hidden="true"></span>{% endif %}{{ {'queued':t('排队中'),'running':t('生成中'),'done':t('图片已过期'),'failed':t('生成失败')}.get(job.status,job.status) }}</div>{% endif %}
+      <div class="job-info">
+        <p class="job-prompt" title="{{ job.prompt }}">{{ job.prompt }}</p>
+        {% if job.error %}<p class="subtle job-error" title="{{ job.error | job_error }}">{{ job.error | job_error }}</p>{% endif %}
+        <p class="job-meta"><span>{{ job.model_label }}</span><span>{{ t('图生图') if job.mode == 'edit' else t('文生图') }}</span>{% if job.image_count>1 %}<span>{{ job.image_count }} {{ t('张') }}</span>{% endif %}</p>
+      </div>
+        <div class="job-actions">
+          <button type="button" class="link" data-dialog="task-{{ job.id }}" data-title="{{ t('生图详情') }}">{{ t('详情') }}</button>
+          <button type="button" class="link use-prompt" data-prompt="{{ job.prompt }}">{{ t('复用') }}</button>
+          {% if job.image %}<a class="link" href="{{ url_for('output_image', job_id=job.id) }}" download>{{ t('下载') }}</a>{% endif %}
+          {% if job.status != 'running' %}<form method="post" action="{{ url_for('delete_job', job_id=job.id) }}" data-confirm="{{ t('删除后无法恢复，确定继续吗？') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="link danger">{{ t('取消') if job.status == 'queued' else t('删除') }}</button></form>{% endif %}
+        </div>
+      {{ job_detail(job) }}
+    </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="gallery-empty">
+  <span class="empty-symbol" aria-hidden="true">▧</span>
+  <h2>{{ t('没有匹配的图片') if q or filter_state else t('暂无生成图片') }}</h2>
+  {% if q or filter_state %}<a href="{{ url_for('workspace') }}">{{ t('清除筛选') }}</a>
+  {% else %}<a href="{{ url_for('workspace', view='examples') }}">{{ t('浏览提示词示例') }}</a>{% endif %}
+</div>
+{% endif %}
+{% if page >1 or more %}<nav class="pagination" aria-label="{{ t('画廊分页') }}">
+  {% if page>1 %}<a href="{{ url_for('workspace', q=q, status=filter_state, page=page-1) }}">{{ t('上一页') }}</a>{% endif %}{% if more %}<a href="{{ url_for('workspace', q=q, status=filter_state, page=page+1) }}">{{ t('下一页') }}</a>{% endif %}
+</nav>{% endif %}

@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% from 'ui.html' import example_slot with context %}
+{% block title %}{{ example.title }} {{ t('· 提示词示例') }}{% endblock %}
+{% block content %}
+<a class="example-back" href="{{ url_for('workspace', view='examples') }}">{{ t('← 返回提示词示例') }}</a>
+{% include '_example_detail.html' %}
+{% endblock %}

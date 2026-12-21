@@ -1,0 +1,42 @@
+{% macro brand(name=None, href=None, css_class='') -%}
+<a class="brand {{ css_class }}" href="{{ href or url_for('workspace') }}">{% if site.site_icon %}<img class="mark" src="{{ url_for('site_icon', v=site.site_icon) }}" alt="">{% else %}<span class="mark" aria-hidden="true"></span>{% endif %}{{ name or site_name() }}</a>
+{%- endmacro %}
+
+{% macro avatar() -%}
+{% if site.site_avatar %}<img class="avatar" src="{{ url_for('site_avatar', v=site.site_avatar) }}" alt="">{% else %}<svg class="avatar" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="#eaf0ff"/><path d="M10 16 12 7l8 6m10 3-2-9-8 6" fill="#ffd9c5" stroke="#dfaa92" stroke-width="1.5" stroke-linejoin="round"/><ellipse cx="20" cy="23" rx="12" ry="11" fill="#ffcdaF"/><circle cx="16" cy="21" r="1.5" fill="#39415a"/><circle cx="24" cy="21" r="1.5" fill="#39415a"/><path d="M18 26q2 2 4 0" fill="none" stroke="#bd6c75" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="25" r="2" fill="#f49b9d" opacity=".7"/><circle cx="28" cy="25" r="2" fill="#f49b9d" opacity=".7"/></svg>{% endif %}
+{%- endmacro %}
+
+{% macro status_badge(job) -%}
+<span class="status-pill {{ job.status }}">{% if job.status in ('queued','running') %}<span class="spinner" aria-hidden="true"></span>{% endif %}{{ {'queued':t('排队中'),'running':t('生成中'),'done':t('已完成'),'failed':t('失败')}.get(job.status,job.status) }}</span>{%- endmacro %}
+
+{% macro job_detail(job, admin=false) %}
+<template id="task-{{ job.id }}">
+  {% if admin %}<p class="subtle">{{ job.email }} · {{ job.created | date }}</p>{% endif %}
+  <div class="detail-meta">{{ status_badge(job) }}<span>{{ job.model_label }}</span><span>{{ t('图生图') if job.mode=='edit' else t('文生图') }}</span><span>{{ job.size if job.size!='auto' else t('自动尺寸') }}</span><span>{{ job.image_count }} / {{ job.requested_count }} {{ t('张') }}</span>{% for key,value in (job.options | decode_json).items() %}<span>{{ {'quality':t('画质'),'output_format':t('格式'),'background':t('背景')}.get(key,key) }} · {{ value }}</span>{% endfor %}{% if admin and job.model_id %}<span>{{ job.model_id }}</span>{% endif %}</div>
+  {% if job.removed %}<p class="notice">{{ t('用户已删除任务内容。') }}</p>
+  {% else %}
+    <h3>{{ t('完整提示词') }}</h3>
+    <div class="full-prompt">{{ job.prompt }}</div>
+    {% if job.error %}<p class="notice error">{{ job.error | job_error }}</p>{% endif %}
+    {% if job.image %}<figure class="detail-image"><a href="{{ url_for('output_image', job_id=job.id) }}" target="_blank" rel="noopener" aria-label="{{ t('在新标签页查看原图') }}"><img src="{{ url_for('output_image', job_id=job.id) }}" alt="{{ t('生成结果') }}"></a></figure>
+      <div class="detail-meta"><a class="button secondary" href="{{ url_for('output_image', job_id=job.id) }}" download>{{ t('下载第 1 张') if job.extra_image else t('下载原图') }}</a><span>{{ t('永久保留') if not job.expires else t('保留至 ') ~ (job.expires | date) }}</span></div>
+      {% if job.extra_image %}<figure class="detail-image"><a href="{{ url_for('output_image',job_id=job.id,index=2) }}" target="_blank" rel="noopener" aria-label="{{ t('在新标签页查看第 2 张原图') }}"><img src="{{ url_for('output_image',job_id=job.id,index=2) }}" alt="{{ t('第 2 张生成图') }}"></a></figure>
+      <a class="button secondary" href="{{ url_for('output_image',job_id=job.id,index=2) }}" download>{{ t('下载第 2 张') }}</a>{% endif %}
+    {% endif %}
+  {% endif %}
+  {% if admin %}<h3>{{ t('用量') }}</h3><div class="detail-meta"><span>{{ t('扣除') }} {{ job.cost }} {{ t('积分') }}</span><span>{{ t('输入') }} {{ job.input_tokens if job.input_tokens is not none else '—' }} tokens</span><span>{{ t('缓存输入') }} {{ job.cached_input_tokens if job.cached_input_tokens is not none else '—' }} tokens</span><span>{{ t('图片输入') }} {{ job.image_input_tokens if job.image_input_tokens is not none else '—' }} tokens</span><span>{{ t('输出') }} {{ job.output_tokens if job.output_tokens is not none else '—' }} tokens</span><span>{{ t('成本') }} {{ job.expense | money }} {{ job.currency if job.expense is not none else '' }}</span></div>{% endif %}
+</template>
+{% endmacro %}
+
+{% macro example_slot(example, kind, empty=false) %}
+{% set available = example and (example.before_image if kind=='before' else example.image) %}
+{% if available or empty %}
+  <figure class="example-slot" data-example-preview="{{ kind }}">
+    <div class="image-well">
+      {% if available %}<a href="{{ url_for('example_image',example_id=example.id,slot=kind) }}" class="preview-link" data-preview data-caption="{{ t('生成前') if kind=='before' else t('生成后') }}"><img src="{{ url_for('example_image',example_id=example.id,slot=kind) }}" loading="lazy" alt="{{ t('生成前示例') if kind=='before' else t('生成后示例') }}"></a>
+      {% else %}<span>{{ t('尚未添加') }}</span>{% endif %}
+    </div>
+    <figcaption>{{ t('生成前') if kind=='before' else t('生成后') }}</figcaption>
+  </figure>
+{% endif %}
+{% endmacro %}

@@ -1,0 +1,79 @@
+<div class="channel-model {{ 'channel-existing' if row else 'channel-new' }}">
+{% if row %}<label class="check channel-model-select" hidden><input class="channel-select" type="checkbox" name="channel_ids" value="{{ row.id }}" form="channel-bulk-form" aria-label="选择 {{ row.title }} 进行批量管理"></label>{% endif %}
+<details class="channel-model-details">
+  <summary class="channel-model-summary">
+    {% if not row %}<span class="channel-add-symbol" aria-hidden="true">＋</span>{% endif %}
+    <span class="channel-model-name"><strong>{{ row.title if row else t('新增模型') }}</strong>{% if row %}<small>{{ row.model }}</small>{% endif %}</span>
+    {% if row %}<span class="channel-model-meta">
+      <span class="status-pill {{ 'done' if row.active else '' }}">{{ t('已启用') if row.active else t('已停用') }}</span>
+      <span>{{ t(protocols[row.protocol]) }}</span><span>{{ t('图生图') }} {{ t('可用') if capability[0] else t('关闭') }}</span>
+    </span>{% endif %}
+  </summary>
+  <div class="channel-model-body">
+<form method="post" action="{{ url_for('change', tab=tab) }}" data-channel-form>
+{{ hidden(row) }}
+<section class="channel-section">
+<h3>{{ t('模型与连接') }}</h3>
+<div class="fields"><label>{{ t('渠道商分组') }}<input name="vendor" value="{{ row.vendor if row else '' }}" maxlength="90" placeholder="{{ t('例如 OpenAI 或你的中转站') }}"></label>
+<label>{{ t('中转站主页') }}<input name="website" type="url" value="{{ row.website if row else '' }}" placeholder="https://…" maxlength="1024"></label></div>
+{% if row and row.website %}<p class="subtle"><a href="{{ row.website }}" target="_blank" rel="noopener noreferrer">{{ t('打开中转站 ↗') }}</a></p>{% endif %}
+<input type="hidden" name="reuse_id" value=""><p class="notice" data-reuse-notice hidden></p>
+<div class="fields"><label>{{ t('显示名称') }}<input name="title" value="{{ row.title if row else '' }}" maxlength="90" required></label>
+<label>{{ t('模型 ID') }}<input name="model" value="{{ row.model if row else '' }}" maxlength="180" required></label></div>
+<div class="fields"><label>{{ t('协议') }}<select name="protocol" data-protocol>{% for value,name in protocols.items() %}<option value="{{ value }}" {{ 'selected' if row and row.protocol==value }}>{{ name }}</option>{% endfor %}</select></label>
+<label>{{ t('鉴权方式') }}<select name="auth">{% for value,name in auth_modes.items() %}<option value="{{ value }}" {{ 'selected' if row and row.auth==value }}>{{ name }}</option>{% endfor %}</select></label></div>
+<div class="fields"><label>{{ t('API 基础地址') }}<input type="url" name="base_url" value="{{ row.base_url if row else '' }}" placeholder="https://api.openai.com/v1" maxlength="1024" required></label>
+<label>API Key<input type="password" name="api_key" autocomplete="new-password" placeholder="{{ t('留空保留当前密钥') if row else t('仅保存于服务器') }}" maxlength="4096"></label></div>
+<input type="hidden" name="bulk_models" value="">
+<div class="model-discovery"><button class="button secondary" type="button" data-models="{{ url_for('discover_models') }}">{{ t('获取模型列表') }}</button><small>{{ t('可一次选择多个模型，并沿用当前连接和价格配置。') }}</small></div>
+<details class="channel-options" data-endpoint-options data-defaults='{{ defaults | tojson }}'>
+<summary>{{ t('当前模型的接口路径') }}</summary>
+{% set paths = row.endpoints | decode_json if row else {} %}
+{% for op,label in [('generate',t('生成请求路径')),('edit',t('携带参考图时的请求路径')),('models',t('模型目录路径'))] %}
+<label data-operation="{{ op }}">{{ t(label) }}<input name="endpoint_{{ op }}" value="{{ paths.get(op,'') }}" maxlength="270" spellcheck="false"><small class="endpoint-preview" data-endpoint-preview="{{ op }}"></small></label>
+{% endfor %}
+<p class="subtle">{{ t('配置保存在当前模型条目中，同一供应商的其他模型可以使用不同路径。留空时使用协议默认路径。可修改同站相对路径，') }}<code>{model}</code> {{ t('会替换成当前模型 ID。自定义 JSON 协议还可在下方配置请求体、响应字段和异步轮询。') }}</p>
+</details>
+{% if row %}<label class="check sync-connection"><input type="checkbox" name="sync_connection" value="1"><span>{{ t('将基础地址、鉴权方式和 API Key 同步到「') }}{{ row.vendor or t('未分组') }}{{ t('」分组的其他模型') }}</span></label>{% endif %}
+</section>
+<section class="channel-section">
+<h3>{{ t('创作参数') }}</h3>
+<div class="fields three"><label>{{ t('每张图片扣积分') }}<input type="number" name="cost" min="0" max="100000" value="{{ row.cost if row else 1 }}" required></label>
+<label>{{ t('图生图') }}<select name="edit">{% for value,name in [('auto',t('自动识别 / 参考实测')),('yes',t('强制开启')),('no',t('关闭'))] %}<option value="{{ value }}" {{ 'selected' if row and row.edit==value }}>{{ name }}</option>{% endfor %}</select></label>
+<label>{{ t('尺寸预设') }}<select name="dimensions" data-dimensions><option value="">{{ t('按协议与模型识别') }}</option><option value="classic" {{ 'selected' if row and row.dimensions=='classic' }}>{{ t('标准像素 · 1K') }}</option><option value="extended" {{ 'selected' if row and row.dimensions=='extended' }}>{{ t('扩展像素 · 1K / 2K / 4K') }}</option><option value="gemini" {{ 'selected' if row and row.dimensions=='gemini' }}>{{ t('分辨率与比例 · 1K / 2K / 4K') }}</option></select></label></div>
+<details class="channel-options"><summary>{{ t('模型能力与批量策略') }}</summary>
+<label>{{ t('覆盖能力（JSON）') }}<textarea name="capabilities" rows="4" maxlength="3500" spellcheck="false">{{ row.capabilities if row else '{}' }}</textarea></label>
+<p class="subtle">{{ t('例如仅 1K 方形') }} <code>{"ratios":["1:1"],"resolutions":["1K"],"custom_size":false}</code>{{ t('。可覆盖') }} <code>qualities</code>（low、medium、high、xhigh、max）、<code>formats</code>（png、jpeg、webp）、<code>backgrounds</code>{{ t('（opaque、transparent）及') }} <code>max_images</code>{{ t('（1 或 2）。空数组隐藏相应参数。') }}</p>
+<label data-batch>{{ t('两张图片请求方式') }}<select name="batch_mode"><option value="separate">{{ t('分两次独立请求') }}</option><option value="native" {{ 'selected' if row and row.batch_mode=='native' }}>{{ t('单次请求 · n=2（要求上游支持）') }}</option></select></label>
+</details>
+<label>{{ t('固定请求参数（JSON）') }}<textarea name="params" rows="4" maxlength="12000">{{ row.params if row else '{}' }}</textarea></label>
+<p class="subtle">{{ t('Images 示例') }} <code>{"quality":"medium"}</code>{{ t('，Gemini 示例') }} <code>{"imageConfig":{"imageSize":"2K"}}</code>{{ t('。自定义渠道支持固定相对路径、JSON 模板、响应字段和异步轮询。') }}</p>
+</section>
+<section class="channel-section">
+<details class="channel-options" {{ 'open' if row and row.billing!='none' }}>
+<summary>{{ t('上游计价') }}</summary>
+<div class="fields"><label>{{ t('方式') }}<select name="billing" data-billing><option value="none">{{ t('暂不统计') }}</option><option value="image" {{ 'selected' if row and row.billing=='image' }}>{{ t('按张') }}</option><option value="call" {{ 'selected' if row and row.billing=='call' }}>{{ t('按次') }}</option><option value="tokens" {{ 'selected' if row and row.billing=='tokens' }}>{{ t('按 Token') }}</option></select></label>
+<label>{{ t('币种') }}<select name="currency"><option>USD</option><option {{ 'selected' if row and row.currency=='CNY' }}>CNY</option></select></label></div>
+{% set size_rates = row.resolution_rates|decode_json if row else {} %}
+<div class="fields" data-rate-image><label>{{ t('默认每张价格') }}<input name="image_rate" inputmode="decimal" value="{{ row.image_rate|money if row else '0' }}"></label></div>
+<div class="fields three" data-resolution-rates><label>{{ t('1K 每张价格') }}<input name="resolution_rate_1K" inputmode="decimal" value="{{ size_rates['1K']|money if '1K' in size_rates else '' }}" placeholder="{{ t('使用默认单张价格') }}"></label>
+<label>{{ t('2K 每张价格') }}<input name="resolution_rate_2K" inputmode="decimal" value="{{ size_rates['2K']|money if '2K' in size_rates else '' }}" placeholder="{{ t('使用默认单张价格') }}"></label>
+<label>{{ t('4K 每张价格') }}<input name="resolution_rate_4K" inputmode="decimal" value="{{ size_rates['4K']|money if '4K' in size_rates else '' }}" placeholder="{{ t('使用默认单张价格') }}"></label><p class="subtle">{{ t('留空沿用默认每张价格。工作台只显示模型支持的分辨率和对应单价。') }}</p></div>
+<div class="fields" data-rate-call><label>{{ t('每次请求价格') }}<input name="call_rate" inputmode="decimal" value="{{ row.call_rate|money if row else '0' }}"></label></div>
+<div class="fields" data-rate-tokens><label>{{ t('每百万输入 Token') }}<input name="input_rate" inputmode="decimal" value="{{ row.input_rate|money if row else '0' }}"></label>
+<label>{{ t('每百万输出 Token') }}<input name="output_rate" inputmode="decimal" value="{{ row.output_rate|money if row else '0' }}"></label>
+<label>{{ t('缓存输入 Token 单价') }}<input name="cached_input_rate" inputmode="decimal" value="{{ row.cached_input_rate|money if row and row.cached_input_rate is not none else '' }}" placeholder="{{ t('留空使用输入单价') }}"></label>
+<label>{{ t('图片输入 Token 单价') }}<input name="image_input_rate" inputmode="decimal" value="{{ row.image_input_rate|money if row and row.image_input_rate is not none else '' }}" placeholder="{{ t('留空使用输入单价') }}"></label>
+<p class="subtle">{{ t('缓存与图片输入费率按各自 Token 数计价，并从常规输入 Token 中扣除对应数量。上游未返回已配置费率所需的用量时，该任务标记为未计价。') }}</p></div>
+</details>
+</section>
+<div class="channel-footer">
+  {{ active(row) }}{{ actions(row) }}
+{% if row %}<button class="button secondary" type="button" data-clone-channel>{{ t('复用连接新增模型') }}</button>{% endif %}
+</div>
+</form>
+{% if row and row.active %}<form class="probe" method="post" action="{{ url_for('change', tab=tab) }}" enctype="multipart/form-data">
+{{ hidden(row) }}<label>{{ t('测试图生图') }}<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button class="button secondary" name="action" value="probe">{{ t('发起测试') }}</button></form>{% endif %}
+  </div>
+</details>
+</div>

@@ -1,0 +1,50 @@
+<div class="user-management-settings">
+  <section class="card user-registration">
+    <div class="compact-heading"><h2>{{ t('注册设置') }}</h2><span class="registration-status">{{ t('注册码长期有效') }}</span></div>
+    <div class="registration-display"><code id="registration-code">{{ registration_code[:4] }} {{ registration_code[4:8] }} {{ registration_code[8:12] }} {{ registration_code[12:] }}</code><button type="button" class="button secondary" id="copy-code">{{ t('复制注册码') }}</button></div>
+    <div class="registration-display"><input id="registration-link" class="registration-link-input" type="url" readonly value="{{ registration_url }}" aria-label="{{ t('分享注册链接') }}"><button type="button" class="button secondary" id="copy-registration-link">{{ t('复制链接') }}</button></div>
+    <form class="registration-inline" method="post" action="{{ url_for('change',tab='registration') }}">{{ hidden() }}
+      <label for="registration-points">{{ t('初始积分') }}</label><input id="registration-points" name="points" type="number" min="0" max="100000" value="{{ registration_points }}" required><button class="button secondary">{{ t('保存积分') }}</button>
+    </form>
+    <div class="registration-footer">
+      <div class="domain-summary"><span>{{ t('允许的邮箱域名') }}</span><div class="domain-chips">{% for domain in registration_domains[:6] %}<span class="domain-chip">{{ domain }}</span>{% endfor %}{% if registration_domains|length > 6 %}<span class="domain-chip domain-more">{{ t('另有') }} {{ registration_domains|length - 6 }} {{ t('个') }}</span>{% endif %}{% if not registration_domains %}<span class="subtle">{{ t('未开放注册') }}</span>{% endif %}</div></div>
+      <button type="button" class="button secondary" data-dialog="domain-settings" data-title="{{ t('管理注册邮箱域名') }}">{{ t('管理域名') }}</button>
+      <form method="post" action="{{ url_for('change',tab='registration') }}" data-confirm="{{ t('确定更换注册码？旧码及旧注册链接将立即失效，已注册账号可继续登录。') }}">{{ hidden() }}<button class="link danger" name="action" value="rotate">{{ t('更换注册码') }}</button></form>
+    </div>
+  </section>
+  <section class="card user-rewards">
+    <div class="compact-heading"><h2>{{ t('积分任务') }}</h2><button type="button" class="button secondary" data-dialog="reward-new" data-title="{{ t('新增积分任务') }}">{{ t('新增任务') }}</button></div>
+    <p class="small-text">{{ t('签到与生图奖励，可设活动日期与领取周期。') }}</p>
+    <div class="reward-rules">
+      {% for row in rewards %}
+      {% set state = t('停用') if not row.active else (t('未开始') if row.starts_on and row.starts_on > today else (t('已结束') if row.ends_on and row.ends_on < today else t('进行中'))) %}
+      <div class="reward-rule"><div><strong>{{ row.title }}</strong><span class="small-text">{{ t('签到') if row.trigger=='checkin' else t('成功生图') }} · {{ {'daily':t('每天一次'),'every':t('每次触发'),'once':t('共一次')}[row.period] }} · +{{ row.points }} {{ t('积分') }}</span><span class="small-text">{{ row.starts_on or t('长期有效') }}{{ t(' 至 ') ~ row.ends_on if row.ends_on else (t(' 起') if row.starts_on else '') }}</span></div><span class="status-pill {{ 'done' if state == t('进行中') else 'paused' }}">{{ state }}</span><button type="button" class="button secondary" data-dialog="reward-{{ row.id }}" data-title="{{ t('编辑积分任务') }}">{{ t('编辑') }}</button></div>
+      {% else %}<p class="empty-note">{{ t('还没有积分任务，点击「新增任务」设置奖励。') }}</p>{% endfor %}
+    </div>
+  </section>
+</div>
+{% for row in [none]+rewards %}
+<template id="reward-{{ row.id if row else 'new' }}">
+  <form method="post" action="{{ url_for('change',tab='rewards') }}" data-reward-form>{{ hidden(row) }}
+    <label>{{ t('名称') }}<input name="title" value="{{ row.title if row else '' }}" maxlength="90" required></label>
+    <div class="fields"><label>{{ t('触发条件') }}<select name="trigger"><option value="checkin">{{ t('手动签到') }}</option><option value="generate" {{ 'selected' if row and row.trigger=='generate' }}>{{ t('成功生图') }}</option></select></label>
+      <label>{{ t('领取周期') }}<select name="period"><option value="daily" {{ 'selected' if row and row.period=='daily' }}>{{ t('每天一次') }}</option><option value="once" {{ 'selected' if row and row.period=='once' }}>{{ t('共一次') }}</option><option value="every" {{ 'selected' if row and row.period=='every' }}>{{ t('每次触发') }}</option></select></label></div>
+    <label>{{ t('活动时间') }}<select name="schedule" data-reward-schedule><option value="unlimited">{{ t('长期有效') }}</option><option value="days">{{ t('持续指定天数') }}</option><option value="month">{{ t('到本月底') }}</option><option value="next_month">{{ t('到下月底') }}</option><option value="range" {{ 'selected' if row and (row.starts_on or row.ends_on) }}>{{ t('指定日期区间') }}</option></select></label>
+    <div class="fields reward-dates"><label data-reward-start>{{ t('开始日期') }}<input type="date" name="starts_on" value="{{ row.starts_on if row and row.starts_on else today }}"></label><label data-reward-duration>{{ t('持续天数（含首日）') }}<input type="number" name="duration_days" min="1" max="3650" value="{{ (row.starts_on|duration_days(row.ends_on)) if row else 30 }}"></label><label data-reward-end>{{ t('结束日期（含当天）') }}<input type="date" name="ends_on" value="{{ row.ends_on if row and row.ends_on else '' }}"></label></div>
+    <p class="small-text">{{ t('活动日期按北京时间计算。每次触发按成功任务计奖，单次任务生成多张图片也只奖励一次。') }}</p>
+    <label>{{ t('奖励积分') }}<input name="points" type="number" min="1" max="100000" value="{{ row.points if row else 5 }}" required></label>
+    {{ active(row) }}{{ actions(row) }}
+  </form>
+</template>
+{% endfor %}
+
+<template id="domain-settings">
+  <form method="post" action="{{ url_for('change',tab='registration') }}" data-domain-form>{{ hidden() }}
+    <p class="subtle">{{ t('仅允许清单内的邮箱域名注册。edu.cn 同时包含学校子域名。') }}</p>
+    <label for="registration-domain-add">{{ t('添加域名') }}</label><div class="input-action"><input id="registration-domain-add" type="text" maxlength="253" placeholder="{{ t('例如 example.com') }}" spellcheck="false" data-domain-input><button class="button secondary" type="button" data-domain-add>{{ t('添加') }}</button></div>
+    <div class="domain-editor-chips" data-domain-list aria-label="{{ t('已添加的域名') }}"></div>
+    <label for="registration-domains">{{ t('域名清单') }}</label><textarea id="registration-domains" name="domains" rows="5" maxlength="8192" spellcheck="false" aria-describedby="registration-domains-help">{{ registration_domains | join('\n') }}</textarea>
+    <p class="small-text" id="registration-domains-help">{{ t('也可每行一个或用逗号批量编辑。清空后暂停新注册；保存后生效。') }}</p>
+    <div class="form-actions"><button class="button primary" name="action" value="save_domains">{{ t('保存域名') }}</button></div>
+  </form>
+</template>

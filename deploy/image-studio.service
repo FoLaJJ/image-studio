@@ -1,0 +1,46 @@
+[Unit]
+Description=Local Image Studio
+After=network.target
+
+[Service]
+Type=simple
+User=image-studio
+Group=image-studio
+WorkingDirectory=/var/lib/image-studio
+EnvironmentFile=/etc/image-studio/studio.env
+Environment=STUDIO_DATA=/var/lib/image-studio
+Environment=STUDIO_TEMP=/run/image-studio
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HOME=/var/lib/image-studio
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=TMPDIR=/run/image-studio
+ExecStart=/opt/image-studio/.venv/bin/python /opt/image-studio/serve.py serve --prefix /studio
+Restart=on-failure
+RuntimeDirectory=image-studio
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+StateDirectory=image-studio
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

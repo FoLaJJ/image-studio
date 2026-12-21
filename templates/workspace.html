@@ -1,0 +1,84 @@
+﻿{% extends "base.html" %}
+{% block title %}{{ {'create':t('生图工作台'),'examples':t('提示词示例'),'points':t('我的积分')}[view] }} {{ t('·') }} {{ site_name() }}{% endblock %}
+{% block body_class %}{{ 'creation-page' if view == 'create' else '' }}{% endblock %}
+{% block content %}
+{% if view == 'create' %}
+<div class="page-heading workspace-heading">
+  <h1>{{ t('生图工作台') }}</h1>
+  <span class="activity" role="status" data-job-activity {{ 'hidden' if not active }}><span class="spinner" aria-hidden="true"></span><span data-active-count>{{ active }} {{ t('项进行中') }}</span></span>
+</div>
+<form method="get" class="gallery-filter" action="{{ url_for('workspace') }}">
+  <select name="status" aria-label="{{ t('筛选任务状态') }}">
+    {% for value, label in [('',t('全部状态')),('queued',t('排队中')),('running',t('生成中')),('done',t('已完成')),('failed',t('失败'))] %}
+    <option value="{{ value }}" {{ 'selected' if filter_state == value }}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <input type="search" name="q" value="{{ q }}" maxlength="150" placeholder="{{ t('搜索提示词或模型…') }}" aria-label="{{ t('搜索提示词或模型') }}">
+  <button class="button secondary">{{ t('搜索') }}</button>
+</form>
+<div id="job-gallery" data-job-status="{{ url_for('gallery_status', q=q, status=filter_state, page=page) }}" data-revision="{{ revision }}" data-active="{{ active }}">
+  {% include '_gallery.html' %}
+</div>
+<div class="composer-wrap">
+  <form method="post" action="{{ url_for('submit') }}" enctype="multipart/form-data" id="create-form" class="composer" data-draft-user="{{ g.user.id }}" data-draft-prefill="{{ '1' if initial_prompt else '0' }}">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <button class="composer-resize" type="button" aria-controls="prompt" aria-label="{{ t('调整提示词输入框高度，向上拖动，或使用方向键') }}" hidden><span aria-hidden="true"></span></button>
+    <label class="sr-only" for="prompt">{{ t('提示词') }}</label>
+    <textarea name="prompt" id="prompt" rows="2" maxlength="6000" placeholder="{{ t('描述你想生成的画面…') if channels else t('等待生图渠道启用') }}" required {{ 'disabled' if not channels }}>{{ initial_prompt }}</textarea>
+    <p class="composer-notice" data-submit-notice role="status" hidden></p>
+    <div class="composer-tools">
+      <select name="channel" id="channel" data-picker aria-label="{{ t('模型') }}" required {{ 'disabled' if not channels }}>
+        {% for channel in channels %}<option value="{{ channel.id }}" {{ 'selected' if channel.id|string == default_model }} data-edit="{{ '1' if channel.edit else '0' }}" data-controls='{{ channel.controls | tojson }}' data-pricing='{{ channel.controls.pricing | tojson }}'>{{ channel.title }} · {{ channel.vendor }}{% if g.user.role != 'admin' %} · {{ channel.cost }} {{ t('积分/张') }}{% endif %}</option>
+        {% else %}<option>{{ t('暂无模型') }}</option>{% endfor %}
+      </select>
+      <input type="hidden" name="size" value="auto">
+      <button type="button" id="choose-size" class="chip" {{ 'disabled' if not channels }}>{{ t('尺寸 · 自动') }}</button>
+      <input type="hidden" name="quality" value="auto"><input type="hidden" name="output_format" value="auto"><input type="hidden" name="background" value="auto"><input type="hidden" name="quantity" value="1">
+      <button type="button" id="choose-options" class="chip" {{ 'disabled' if not channels }}>{{ t('参数 · 1 张') }}</button>
+      <label class="reference-control" id="reference" {{ 'hidden' if not channels }}><span id="reference-label">{{ t('＋ 参考图') }}</span><input type="file" name="image" accept="image/png,image/jpeg,image/webp" aria-label="{{ t('参考图') }}" title="{{ t('选择参考图，最大 8 MB') }}" {{ 'disabled' if not channels }}></label>
+      <button class="primary generate" {{ 'disabled' if not channels }}>{{ t('生成图片') }} <span aria-hidden="true">↑</span></button>
+    </div>
+  </form>
+</div>
+{% elif view == 'examples' %}
+<div class="page-heading"><h1>{{ t('提示词示例') }}</h1></div>
+{% if examples %}<div class="example-grid">
+  {% for example in examples %}<article class="card example-card">
+    {% set cover = example.image or example.before_image %}
+    <a class="example-cover" data-example-detail href="{{ url_for('example_detail', example_id=example.id) }}" aria-label="查看{{ example.title }}的详情" aria-haspopup="dialog">
+      {% if cover %}<img src="{{ url_for('example_image', example_id=example.id, slot='after' if example.image else 'before', variant='preview-v1', v=cover) }}" loading="lazy" decoding="async" alt="{{ example.title }}">
+      {% else %}<span class="example-empty">{{ t('无图片') }}</span>{% endif %}
+      <span class="example-photo-count">{{ (example.before_image is not none) | int + (example.image is not none) | int }} {{ t('张图') }}</span>
+    </a>
+    <div class="example-card-heading"><h2><a data-example-detail aria-haspopup="dialog" title="{{ example.title }}" href="{{ url_for('example_detail', example_id=example.id) }}">{{ example.title }}</a></h2><span class="status-pill">{{ t('图生图') if example.mode=='edit' else t('文生图') }}</span></div>
+    <div class="example-actions">
+      <a class="button secondary" href="{{ url_for('workspace', example=example.id) }}">{{ t('使用提示词') }}</a>
+      <a class="link" data-example-detail aria-haspopup="dialog" href="{{ url_for('example_detail', example_id=example.id) }}">{{ t('详情') }}</a>
+    </div>
+  </article>{% endfor %}
+</div>{% else %}<div class="card section"><p class="subtle">{{ t('暂无提示词示例。') }}</p>{% if g.user.role == 'admin' %}<a href="{{ url_for('admin', tab='examples') }}">{{ t('添加示例') }}</a>{% endif %}</div>{% endif %}
+<dialog class="studio-dialog example-dialog" id="example-dialog" aria-label="{{ t('示例详情') }}">
+  <div class="dialog-head"><h2>{{ t('示例详情') }}</h2><button type="button" class="icon-button" data-close aria-label="{{ t('关闭') }}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+  <div class="dialog-content" data-example-content></div>
+</dialog>
+<dialog class="studio-dialog example-lightbox" id="example-lightbox" aria-label="{{ t('图片原图') }}">
+  <div class="dialog-head"><h2 data-preview-title></h2><button type="button" class="icon-button" data-close aria-label="{{ t('返回示例详情') }}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+  <div class="dialog-content" data-preview-content></div>
+</dialog>
+{% else %}
+<div class="page-heading"><h1>{{ t('我的积分') }}</h1><span class="points">{{ g.user.points }} {{ t('积分') }}</span></div>
+<section class="card section">
+<h2>{{ t('积分任务') }}</h2>
+{% if rewards %}
+<ul class="rewards">{% for rule in rewards %}<li><span>{{ rule.title }}{% if rule.ends_on %}<small class="role-caption">{{ t('有效至') }} {{ rule.ends_on }}</small>{% endif %}</span><span class="subtle">＋{{ rule.points }} · {{ {'daily':t('每天一次'),'every':t('每次成功生图'),'once':t('共一次')}[rule.period] }}{% if rule.claimed and rule.period != 'every' %} {{ t('· 已领取') }}{% endif %}</span></li>{% endfor %}</ul>
+{% if rewards | selectattr('trigger','equalto','checkin') | rejectattr('claimed') | list %}<form method="post" action="{{ url_for('check_in') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="button secondary">{{ t('签到领取') }}</button></form>{% endif %}
+{% else %}<p class="subtle">{{ t('暂无积分任务。') }}</p>{% endif %}
+</section>
+<section class="section" id="points-ledger"><div class="compact-heading"><h2>{{ t('积分变动') }}</h2><span class="small-text">{{ t('共') }} {{ ledger_count }} {{ t('条记录 · 每页 20 条') }}</span></div>
+<div class="data-card"><div class="table-scroll" tabindex="0" role="region" aria-label="{{ t('积分流水') }}"><table class="data-table points-table"><thead><tr><th>{{ t('时间') }}</th><th>{{ t('原因') }}</th><th>{{ t('积分变动') }}</th><th>{{ t('余额') }}</th></tr></thead><tbody>
+{% for item in ledger %}<tr><td>{{ item.created | date }}</td><td>{{ item.reason|translate }}</td><td class="number {{ 'points-gain' if item.amount > 0 else 'penalty-label' }}">{{ '%+d' | format(item.amount) }}</td><td class="number">{{ item.balance }}</td></tr>{% else %}<tr><td colspan="4" class="table-empty">{{ t('暂无积分变动。') }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% if ledger_pages > 1 %}<nav class="pagination" aria-label="{{ t('积分流水分页') }}">{% if ledger_page > 1 %}<a href="{{ url_for('workspace',view='points',ledger_page=ledger_page-1) }}#points-ledger">{{ t('上一页') }}</a>{% endif %}<span>{{ ledger_page }} / {{ ledger_pages }}</span>{% if ledger_page < ledger_pages %}<a href="{{ url_for('workspace',view='points',ledger_page=ledger_page+1) }}#points-ledger">{{ t('下一页') }}</a>{% endif %}</nav>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

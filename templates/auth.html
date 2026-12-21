@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ t('创建账号') if joining else t('登录') }} {{ t('·') }} {{ site_name() }}{% endblock %}
+{% block body_class %}auth-body{% endblock %}
+{% block language_control %}{% endblock %}
+{% block main_class %}auth-layout{% endblock %}
+{% from 'ui.html' import brand with context %}
+{% block notices %}{% endblock %}
+{% block content %}
+<div class="auth-art" aria-hidden="true">{% if site.login_cover %}<img src="{{ url_for('site_cover', v=site.login_cover) }}" alt="">{% else %}<img src="{{ url_for('static', filename='cover.jpg') }}" alt="">{% endif %}</div>
+<section class="auth-panel">
+  <div class="auth-panel-top">
+    {{ brand(href=url_for('auth')) }}
+    {% include '_language.html' %}
+  </div>
+  <div class="auth-content">
+    <h1>{{ t('创建账号') if joining else t('欢迎回来') }}</h1>
+    <p class="subtle">{{ t('使用管理员提供的注册码。') if joining else t('使用邮箱和密码登录。') }}</p>
+    {% if request.args.get('out') %}<p class="notice" role="status">{{ t('已退出登录。') }}</p>{% endif %}
+    {% if error %}<p class="notice error" role="alert">{{ error|translate }}</p>{% endif %}
+    {% for category, message in get_flashed_messages(with_categories=true) %}<p class="notice {{ category }}" role="status">{{ message|translate }}</p>{% endfor %}
+    <form method="post" action="{{ url_for('register' if joining else 'auth') }}">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}">
+      <label>{{ t('邮箱') }}<input name="email" type="email" autocomplete="username" maxlength="254"{% if joining %} aria-describedby="signup-domain-hint" data-signup-domains='{{ domains | tojson }}'{% endif %} required autofocus></label>
+      {% if joining %}<p class="subtle signup-domain-hint" id="signup-domain-hint">{% if domains %}{{ t('支持') }} {{ domains | join('、') }}{% if 'edu.cn' in domains %}{{ t('（含学校子域名）') }}{% endif %}{% else %}{{ t('管理员已暂停新用户注册。') }}{% endif %}</p>{% endif %}
+      <label>{{ t('密码') }}<input name="password" type="password" autocomplete="{{ 'new-password' if joining else 'current-password' }}" {% if joining %}minlength="12"{% endif %} maxlength="128" required></label>
+      {% if joining %}<label>{{ t('注册码') }}<input name="registration_code" class="code-input" spellcheck="false" autocapitalize="characters" autocomplete="off" value="{{ registration_code or '' }}" required></label>{% endif %}
+      <button class="primary">{{ t('注册并进入工作台') if joining else t('登录工作台') }}</button>
+    </form>
+    <p class="auth-link"><a href="{{ url_for('auth' if joining else 'register') }}">{{ t('返回登录') if joining else t('使用注册码注册') }}</a></p>
+  </div>
+</section>
+{% endblock %}
