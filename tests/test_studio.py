@@ -135,6 +135,44 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.post(self.admin, '/admin/users', dict(id='2', action='ban')).status_code, 303)
         self.assertEqual(self.user.get('/').status_code, 303)
 
+    def test_reference_upload_is_reused_and_retained_with_its_job(self):
+        self.login()
+        self.add_channel(protocol='images', edit='yes')
+        self.register()
+        self.register(self.other, email='other@gmail.com')
+        upload = self.post(self.user, '/references', {'image': (io.BytesIO(PNG), 'reference.png')})
+        self.assertEqual(upload.status_code, 201)
+        token = upload.json['reference']
+        queued = self.post(self.user, '/generate', dict(
+            channel='1', prompt='edit the image', size='auto', reference_upload=token))
+        self.assertEqual(queued.status_code, 303)
+        with self.store.connection() as conn:
+            original = conn.execute('SELECT * FROM jobs').fetchone()
+        self.assertEqual(original['mode'], 'edit')
+        with self.user.get(f"/jobs/{original['id']}/reference") as response:
+            self.assertEqual(response.data, PNG)
+        with patch('core.app.generate', return_value=(PNG, 'image/png')) as provider:
+            self.assertTrue(self.worker.process())
+        self.assertEqual(provider.call_args.args[2], (PNG, 'image/png'))
+        self.assertTrue(self.store.asset(original['reference_image']).is_file())
+
+        reused = self.post(self.user, '/generate', dict(
+            channel='1', prompt='edit it again', size='auto', reference_job=original['id']))
+        self.assertEqual(reused.status_code, 303)
+        with self.store.connection() as conn:
+            jobs = conn.execute('SELECT * FROM jobs ORDER BY created,rowid').fetchall()
+        self.assertEqual(jobs[1]['mode'], 'edit')
+        self.assertEqual(self.store.asset(jobs[1]['reference_image']).read_bytes(), PNG)
+        self.assertEqual(self.other.get(f"/jobs/{original['id']}/reference").status_code, 404)
+
+        self.post(self.user, f"/jobs/{jobs[1]['id']}/delete", {})
+        self.assertFalse(self.store.asset(jobs[1]['reference_image']).exists())
+        self.assertTrue(self.store.asset(original['reference_image']).exists())
+        with self.store.connection(True) as conn:
+            conn.execute('UPDATE jobs SET expires=? WHERE id=?', (now() - 1, original['id']))
+        self.store.cleanup()
+        self.assertFalse(self.store.asset(original['reference_image']).exists())
+
     def test_provider_failure_refunds_and_edit_probe(self):
         self.login()
         self.add_channel(protocol='responses')

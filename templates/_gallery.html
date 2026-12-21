@@ -12,7 +12,7 @@
       </div>
         <div class="job-actions">
           <button type="button" class="link" data-dialog="task-{{ job.id }}" data-title="{{ t('生图详情') }}">{{ t('详情') }}</button>
-          <button type="button" class="link use-prompt" data-prompt="{{ job.prompt }}">{{ t('复用') }}</button>
+          <button type="button" class="link use-prompt" data-prompt="{{ job.prompt }}"{% if job.mode == 'edit' %} data-edit-channel="{{ job.channel_id }}"{% if job.reference_image %} data-reference-job="{{ job.id }}" data-reference-preview="{{ url_for('job_reference', job_id=job.id, variant='preview-v1') }}"{% endif %}{% endif %}>{{ t('复用') }}</button>
           {% if job.image %}<a class="link" href="{{ url_for('output_image', job_id=job.id) }}" download>{{ t('下载') }}</a>{% endif %}
           {% if job.status != 'running' %}<form method="post" action="{{ url_for('delete_job', job_id=job.id) }}" data-confirm="{{ t('删除后无法恢复，确定继续吗？') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="link danger">{{ t('取消') if job.status == 'queued' else t('删除') }}</button></form>{% endif %}
         </div>

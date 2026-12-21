@@ -20,7 +20,7 @@
   {% include '_gallery.html' %}
 </div>
 <div class="composer-wrap">
-  <form method="post" action="{{ url_for('submit') }}" enctype="multipart/form-data" id="create-form" class="composer" data-draft-user="{{ g.user.id }}" data-draft-prefill="{{ '1' if initial_prompt else '0' }}">
+  <form method="post" action="{{ url_for('submit') }}" enctype="multipart/form-data" id="create-form" class="composer" data-reference-upload="{{ url_for('upload_reference') }}" data-draft-user="{{ g.user.id }}" data-draft-prefill="{{ '1' if initial_prompt else '0' }}">
     <input type="hidden" name="csrf" value="{{ session.csrf }}">
     <button class="composer-resize" type="button" aria-controls="prompt" aria-label="{{ t('调整提示词输入框高度，向上拖动，或使用方向键') }}" hidden><span aria-hidden="true"></span></button>
     <label class="sr-only" for="prompt">{{ t('提示词') }}</label>
@@ -36,6 +36,10 @@
       <input type="hidden" name="quality" value="auto"><input type="hidden" name="output_format" value="auto"><input type="hidden" name="background" value="auto"><input type="hidden" name="quantity" value="1">
       <button type="button" id="choose-options" class="chip" {{ 'disabled' if not channels }}>{{ t('参数 · 1 张') }}</button>
       <label class="reference-control" id="reference" {{ 'hidden' if not channels }}><span id="reference-label">{{ t('＋ 参考图') }}</span><input type="file" name="image" accept="image/png,image/jpeg,image/webp" aria-label="{{ t('参考图') }}" title="{{ t('选择参考图，最大 8 MB') }}" {{ 'disabled' if not channels }}></label>
+      <div class="reference-selection" hidden>
+        <img width="28" height="28" alt="">
+        <button class="link" type="button" data-remove-reference>{{ t('移除参考图') }}</button>
+      </div>
       <button class="primary generate" {{ 'disabled' if not channels }}>{{ t('生成图片') }} <span aria-hidden="true">↑</span></button>
     </div>
   </form>

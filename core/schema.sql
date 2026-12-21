@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     status TEXT NOT NULL, created INTEGER NOT NULL, finished INTEGER, retain INTEGER NOT NULL, expires INTEGER,
     image TEXT, temporary INTEGER NOT NULL DEFAULT 0, error TEXT, removed INTEGER NOT NULL DEFAULT 0,
     model_id TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL DEFAULT '', size TEXT NOT NULL DEFAULT 'auto',
-    cached_input_tokens INTEGER, image_input_tokens INTEGER
+    cached_input_tokens INTEGER, image_input_tokens INTEGER, reference_image TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_user ON jobs(user_id, created DESC);
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created);

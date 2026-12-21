@@ -5,7 +5,62 @@ const composer = document.querySelector('#create-form')
 const model = document.querySelector('#channel')
 const prompt = document.querySelector('#prompt')
 const reference = document.querySelector('#reference')
+const referenceInput = reference?.querySelector('input')
+const referenceLabel = document.querySelector('#reference-label')
+const referenceSelection = composer?.querySelector('.reference-selection')
 const sizeButton = document.querySelector('#choose-size')
+let selectedReference = null
+
+function showSubmission(message, error = false) {
+  const notice = composer.querySelector('[data-submit-notice]')
+  notice.textContent = message
+  notice.classList.toggle('error', error)
+  notice.hidden = !message
+}
+
+function setReference(next) {
+  if (selectedReference?.file) {
+    selectedReference.controller?.abort()
+    URL.revokeObjectURL(selectedReference.preview)
+  }
+  selectedReference = next
+  if (!next?.file) referenceInput.value = ''
+  const thumbnail = referenceSelection.querySelector('img')
+  if (next) thumbnail.src = next.preview
+  else thumbnail.removeAttribute('src')
+  referenceSelection.hidden = !next
+  referenceLabel.textContent = next?.file?.name || (next ? uiText("原参考图") : uiText("＋ 参考图"))
+}
+
+async function postForm(url, body, signal) {
+  const response = await fetch(url, {method: 'POST', body, signal, headers: {Accept: 'application/json'}})
+  if (response.redirected) throw new Error(uiText("登录已失效，请刷新页面后重新登录。"))
+  if (!response.headers.get('Content-Type')?.includes('application/json')) {
+    throw new Error(response.status === 413 ? uiText("参考图不能超过 8 MB。") : uiText("提交失败，请刷新页面后重试。"))
+  }
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error)
+  return result
+}
+
+function uploadReference(selection) {
+  if (selection.upload) return selection.upload
+  const body = new FormData()
+  body.set('csrf', composer.elements.csrf.value)
+  body.set('image', selection.file)
+  selection.controller = new AbortController()
+  showSubmission(uiText("正在上传参考图…"))
+  selection.upload = postForm(composer.dataset.referenceUpload, body, selection.controller.signal)
+    .then(result => {
+      if (selectedReference === selection) showSubmission('')
+      return result.reference
+    })
+    .catch(error => {
+      selection.upload = null
+      throw error
+    })
+  return selection.upload
+}
 
 function element(tag, classes, value) {
   const node = document.createElement(tag)
@@ -145,7 +200,26 @@ document.addEventListener('click', event => {
     }
   } else if (prompt && !prompt.disabled) {
     prompt.value = target.dataset.prompt
-    storeDraft(prompt.value)
+    prompt.dispatchEvent(new Event('input'))
+    setReference(null)
+    showSubmission('')
+    if (target.dataset.editChannel) {
+      const canEdit = option => option?.dataset.edit === '1'
+      const options = [...model.options].filter(canEdit)
+      const channel = options.find(option => option.value === target.dataset.editChannel)
+        || (canEdit(model.selectedOptions[0]) ? model.selectedOptions[0] : options[0])
+      if (!target.dataset.referenceJob) {
+        showSubmission(uiText("这条历史任务没有可用的参考图，请重新选择。"), true)
+      } else if (!channel) {
+        showSubmission(uiText("暂无支持图生图的模型。"), true)
+      } else {
+        if (model.value !== channel.value) {
+          model.value = channel.value
+          model.dispatchEvent(new Event('change', {bubbles: true}))
+        }
+        setReference({job: target.dataset.referenceJob, preview: target.dataset.referencePreview})
+      }
+    }
     prompt.focus()
   }
 })
@@ -218,14 +292,15 @@ document.addEventListener('click', event => {
 })
 
 if (model && !model.disabled) {
-  const file = reference.querySelector('input')
   const size = composer.elements.size
   function reflectCapability() {
     const selected = model.selectedOptions[0]
     const allowed = selected.dataset.edit === '1'
-    reference.hidden = file.disabled = !allowed
-    if (!allowed) file.value = ''
-    document.querySelector('#reference-label').textContent = file.files[0]?.name || uiText("＋ 参考图")
+    reference.hidden = referenceInput.disabled = !allowed
+    if (!allowed && selectedReference) {
+      setReference(null)
+      showSubmission('')
+    }
     const profile = controls()
     const choices = profile.sizes
     sizeButton.disabled = !Object.keys(choices).length && !profile.custom_size
@@ -240,7 +315,25 @@ if (model && !model.disabled) {
     }
   }
   model.addEventListener('change', reflectCapability)
-  file.addEventListener('change', reflectCapability)
+  referenceInput.addEventListener('change', () => {
+    const file = referenceInput.files[0]
+    if (!file) return
+    if (file.size > 8 * 1024 * 1024) {
+      setReference(null)
+      showSubmission(uiText("参考图不能超过 8 MB。"), true)
+      return
+    }
+    const selection = {file, preview: URL.createObjectURL(file)}
+    setReference(selection)
+    uploadReference(selection).catch(error => {
+      if (selectedReference === selection) showSubmission(error.message, true)
+    })
+  })
+  referenceSelection.querySelector('button').addEventListener('click', () => {
+    setReference(null)
+    showSubmission('')
+    referenceInput.focus()
+  })
   sizeButton.addEventListener('click', () => {
     const profile = controls()
     const choices = profile.sizes
@@ -529,12 +622,18 @@ function initializeExampleForms(root) {
 initializeExampleForms(document)
 
 const resizeHandle = composer?.querySelector('.composer-resize')
+function fitPrompt() {
+  prompt.style.height = 'auto'
+  prompt.style.height = `${prompt.scrollHeight}px`
+}
 if (resizeHandle && !prompt.disabled) {
   resizeHandle.hidden = false
   let drag
   function resizePrompt(height) {
     prompt.style.height = `${Math.max(52, Math.min(innerHeight * .55, height))}px`
   }
+  prompt.addEventListener('input', fitPrompt)
+  window.addEventListener('resize', fitPrompt)
   resizeHandle.addEventListener('pointerdown', event => {
     if (event.button !== 0 || drag) return
     drag = {pointer: event.pointerId, top: event.clientY, height: prompt.offsetHeight}
@@ -614,13 +713,6 @@ if (gallery) {
   let timer
   let polling = false
   let refreshAgain = false
-
-  function showSubmission(message, error = false) {
-    const notice = composer.querySelector('[data-submit-notice]')
-    notice.textContent = message
-    notice.classList.toggle('error', error)
-    notice.hidden = !message
-  }
 
   function updateCards(html) {
     const fragment = document.createElement('template')
@@ -704,28 +796,31 @@ if (gallery) {
     const button = composer.querySelector('.generate')
     if (button.disabled) return
     const data = new FormData(composer)
+    data.delete('image')
+    const selection = selectedReference
     const previousLabel = [...button.childNodes]
     storeDraft(prompt.value)
     button.disabled = true
     button.replaceChildren(element('span', 'spinner'), document.createTextNode(uiText("正在提交")))
-    showSubmission('')
     try {
-      const response = await fetch(composer.action, {method: 'POST', body: data, headers: {Accept: 'application/json'}})
-      if (response.redirected) throw new Error(uiText("登录已失效，请刷新页面后重新登录。"))
-      const contentType = response.headers.get('Content-Type') || ''
-      if (!contentType.includes('application/json')) {
-        throw new Error(response.status === 413 ? uiText("参考图不能超过 8 MB。") : uiText("提交失败，请刷新页面后重试。"))
+      if (selection?.file) {
+        data.set('reference_upload', await uploadReference(selection))
+      } else if (selection?.job) {
+        data.set('reference_job', selection.job)
       }
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error)
-      if (prompt.value === data.get('prompt')) {
+      showSubmission(uiText("正在提交"))
+      const result = await postForm(composer.action, data)
+      if (prompt.value === data.get('prompt') && selectedReference === selection) {
         prompt.value = ''
-        storeDraft('')
+        prompt.dispatchEvent(new Event('input'))
       }
+      if (selection && selectedReference === selection) setReference(null)
       showSubmission(result.message)
       poll()
     } catch (error) {
-      showSubmission(error instanceof TypeError ? uiText("提交结果暂时无法确认，请先检查任务列表。") : error.message, true)
+      if (error.name !== 'AbortError') {
+        showSubmission(error instanceof TypeError ? uiText("提交结果暂时无法确认，请先检查任务列表。") : error.message, true)
+      }
       poll()
     } finally {
       button.replaceChildren(...previousLabel)
@@ -761,6 +856,7 @@ if (composer && prompt) {
     history.replaceState(null,'',url)
   }
   prompt.addEventListener('input', () => storeDraft(prompt.value))
+  if (!prompt.disabled) fitPrompt()
 }
 
 function makePicker(select) {

@@ -59,7 +59,8 @@ class Store:
                          'size': "TEXT NOT NULL DEFAULT 'auto'", 'expense': 'INTEGER',
                          'currency': 'TEXT', 'input_tokens': 'INTEGER', 'output_tokens': 'INTEGER',
                          'cached_input_tokens': 'INTEGER', 'image_input_tokens': 'INTEGER',
-                         'extra_image': 'TEXT', 'image_count': 'INTEGER NOT NULL DEFAULT 0', 'calls': 'INTEGER NOT NULL DEFAULT 0',
+                         'extra_image': 'TEXT', 'reference_image': 'TEXT',
+                         'image_count': 'INTEGER NOT NULL DEFAULT 0', 'calls': 'INTEGER NOT NULL DEFAULT 0',
                          'requested_count': 'INTEGER NOT NULL DEFAULT 1', 'options': "TEXT NOT NULL DEFAULT '{}'", 'vendor': "TEXT NOT NULL DEFAULT ''"},
                 'channels': {'billing': "TEXT NOT NULL DEFAULT 'none'", 'currency': "TEXT NOT NULL DEFAULT 'USD'",
                              'image_rate': 'INTEGER NOT NULL DEFAULT 0', 'input_rate': 'INTEGER NOT NULL DEFAULT 0',
@@ -110,16 +111,22 @@ class Store:
     def cleanup(self):
         stamp = now()
         with self.connection(True) as conn:
-            records = conn.execute('SELECT id,image,extra_image,temporary FROM jobs WHERE image IS NOT NULL AND expires<=?', (stamp,)).fetchall()
+            records = conn.execute("""SELECT id,image,extra_image,reference_image,temporary FROM jobs
+                WHERE (image IS NOT NULL OR reference_image IS NOT NULL) AND expires<=?
+                AND status NOT IN ('queued','running')""", (stamp,)).fetchall()
             for row in records:
-                self.asset(row['image'], row['temporary']).unlink(missing_ok=True)
+                if row['image']:
+                    self.asset(row['image'], row['temporary']).unlink(missing_ok=True)
                 if row['extra_image']:
                     self.asset(row['extra_image'],row['temporary']).unlink(missing_ok=True)
-                conn.execute('UPDATE jobs SET image=NULL,extra_image=NULL WHERE id=?', (row['id'],))
+                if row['reference_image']:
+                    self.asset(row['reference_image']).unlink(missing_ok=True)
+                conn.execute('UPDATE jobs SET image=NULL,extra_image=NULL,reference_image=NULL WHERE id=?', (row['id'],))
             conn.execute('DELETE FROM sessions WHERE expires<=?', (stamp,))
             conn.execute('DELETE FROM limits WHERE blocked<=? AND started<?', (stamp, stamp - 600))
             # Remove files left by an interrupted transaction. The grace period covers in-flight staging.
-            kept = {row[0] for row in conn.execute('SELECT image FROM jobs UNION SELECT extra_image FROM jobs UNION SELECT image FROM examples UNION SELECT before_image FROM examples')}
+            kept = {row[0] for row in conn.execute('''SELECT image FROM jobs UNION SELECT extra_image FROM jobs
+                UNION SELECT reference_image FROM jobs UNION SELECT image FROM examples UNION SELECT before_image FROM examples''')}
             marks = ','.join('?' for _ in SITE_ASSET_KEYS)
             kept |= {row[0] for row in conn.execute(f'SELECT value FROM settings WHERE key IN ({marks})', SITE_ASSET_KEYS) if row[0]}
             pending = {row[0] for row in conn.execute("SELECT id FROM jobs WHERE status IN ('queued','running')")}

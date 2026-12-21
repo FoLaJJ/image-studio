@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import re
 import secrets
+from shutil import copyfile
 import threading
 
 from flask import (Flask, abort, flash as flask_flash, g, jsonify, redirect, render_template, request,
@@ -195,7 +196,8 @@ class Worker:
                 failure(conn, job, '账号或渠道当前不可用')
                 return True
             conn.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
-        ref = store.asset(job['id'] + '.ref', True)
+        legacy_ref = store.asset(job['id'] + '.ref', True)
+        ref = store.asset(job['reference_image']) if job['reference_image'] else legacy_ref
         filenames = []
         try:
             parameters = json.loads(store.asset(job['id'] + '.json', True).read_text())
@@ -242,7 +244,7 @@ class Worker:
             with store.connection(True) as conn:
                 failure(conn, job, str(exc) if isinstance(exc, ProviderError) else '图片处理失败，请重试')
         finally:
-            ref.unlink(missing_ok=True)
+            legacy_ref.unlink(missing_ok=True)
             store.asset(job['id'] + '.json', True).unlink(missing_ok=True)
         return True
 
@@ -541,18 +543,49 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                       ledger_count=ledger_count, retention=retention,
                       initial_prompt=prompt, quality=QUALITY, backgrounds=BACKGROUNDS, **gallery)
 
-    def enqueue(channel_id, prompt, size, source, retain, probe=False, selected=None, count=1):
+    @app.post('/references')
+    @require()
+    def upload_reference():
+        with store.connection(True) as conn:
+            blocked = limited(conn, [(f"references:{g.user['id']}", 30, 600)])
+        if blocked:
+            return jsonify(error=translate('参考图上传过于频繁，请稍后重试。')), 429
+        image = request.files.get('image')
+        try:
+            content, mime = uploaded_image(image.read(MAX_UPLOAD + 1) if image else b'')
+        except ValueError as exc:
+            return jsonify(error=translate(exc)), 400
+        token = f"{new_id()}.{mime.split('/')[-1]}"
+        path = store.asset(f"upload-{g.user['id']}-{token}", True)
+        path.write_bytes(content)
+        return jsonify(reference=token), 201
+
+    def enqueue(channel_id, prompt, size, source, retain, probe=False, selected=None, count=1,
+                upload_token='', reference_job=''):
         user = g.user
         job_id = new_id()
         options = store.asset(job_id + '.json', True)
-        ref = store.asset(job_id + '.ref', True)
+        ref = staged = None
         try:
             options.write_text(json.dumps({'size': size, 'probe': probe, 'selected': selected or {}}), encoding='utf-8')
-            if source:
-                ref.write_bytes(source[0])
             with store.connection(True) as conn:
+                source_path = None
+                if upload_token:
+                    if not re.fullmatch(r'[0-9a-f]{32}\.(png|jpeg|webp)', upload_token):
+                        raise ValueError('参考图已失效，请重新选择。')
+                    staged = store.asset(f"upload-{user['id']}-{upload_token}", True)
+                    source_path = staged
+                elif reference_job:
+                    previous = conn.execute('''SELECT reference_image FROM jobs WHERE id=? AND user_id=?
+                        AND removed=0 AND (expires IS NULL OR expires>?)''', (reference_job, user['id'], now())).fetchone()
+                    if not previous or not previous['reference_image']:
+                        raise ValueError('参考图已失效，请重新选择。')
+                    source_path = store.asset(previous['reference_image'])
+                if source_path and not source_path.is_file():
+                    raise ValueError('参考图已失效，请重新选择。')
+                editing = bool(source or source_path)
                 channel = conn.execute('SELECT * FROM channels WHERE id=? AND active=1', (channel_id,)).fetchone()
-                if not channel or (source and not probe and not edit_support(channel)[0]):
+                if not channel or (editing and not probe and not edit_support(channel)[0]):
                     raise ValueError('所选渠道不可用或尚未启用图生图')
                 validate_options(channel,size,selected or {},count)
                 if not conn.execute('SELECT 1 FROM users WHERE id=? AND banned=0', (user['id'],)).fetchone():
@@ -566,13 +599,31 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                     raise ValueError('当前任务较多，请稍后再提交')
                 cost = 0 if user['role'] == 'admin' else channel['cost'] * count
                 credit(conn, user['id'], -cost, f"生图 · {channel['title']}")
-                conn.execute('''INSERT INTO jobs(id,user_id,channel_id,model_label,mode,prompt,cost,status,created,retain,model_id,protocol,size,options,requested_count,vendor)
-                    VALUES(?,?,?,?,?,?,?,'queued',?,?,?,?,?,?,?,?)''',
-                             (job_id, user['id'], channel['id'], channel['title'], 'edit' if source else 'text', prompt, cost,
-                              now(), retain, channel['model'], channel['protocol'], size, json.dumps(selected or {}), count, channel['vendor']))
+                if source_path:
+                    ref = store.asset(job_id + '.reference' + source_path.suffix)
+                    try:
+                        copyfile(source_path, ref)
+                    except FileNotFoundError as exc:
+                        raise ValueError('参考图已失效，请重新选择。') from exc
+                elif source:
+                    ref = (store.asset(job_id + '.ref', True) if probe
+                           else store.asset(job_id + '.reference.' + source[1].split('/')[-1]))
+                    ref.write_bytes(source[0])
+                reference_name = ref.name if ref and not probe else None
+                created = now()
+                expires = created + retain * 86400 if reference_name and retain else None
+                conn.execute('''INSERT INTO jobs(id,user_id,channel_id,model_label,mode,prompt,cost,status,created,retain,
+                    model_id,protocol,size,options,requested_count,vendor,reference_image,expires)
+                    VALUES(?,?,?,?,?,?,?,'queued',?,?,?,?,?,?,?,?,?,?)''',
+                             (job_id, user['id'], channel['id'], channel['title'], 'edit' if editing else 'text', prompt, cost,
+                              created, retain, channel['model'], channel['protocol'], size, json.dumps(selected or {}), count,
+                              channel['vendor'], reference_name, expires))
+                if staged:
+                    staged.unlink(missing_ok=True)
         except BaseException:
             options.unlink(missing_ok=True)
-            ref.unlink(missing_ok=True)
+            if ref:
+                ref.unlink(missing_ok=True)
             raise
         worker.wake.set()
 
@@ -602,7 +653,9 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                 retain = store.retention(conn)
             count = whole_number('quantity',1,2) if 'quantity' in request.form else 1
             selected = {name:value for name in ('quality','output_format','background') if (value:=form_text(name,20,False)) and value != 'auto'}
-            enqueue(channel_id, prompt, size, source, retain, selected=selected, count=count)
+            enqueue(channel_id, prompt, size, source, retain, selected=selected, count=count,
+                    upload_token=form_text('reference_upload', 48, False) if not source else '',
+                    reference_job=form_text('reference_job', 32, False) if not source else '')
             if as_json:
                 return jsonify(message=translate('生图任务已提交。')), 202
             flash('生图任务已提交。')
@@ -665,6 +718,15 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             abort(404)
         return send_image(store.asset(job[column], job['temporary']), job['expires'])
 
+    @app.get('/jobs/<job_id>/reference')
+    @require()
+    def job_reference(job_id):
+        job = job_image(job_id)
+        if (not job or job['user_id'] != g.user['id'] or job['removed'] or not job['reference_image']
+                or (job['expires'] is not None and job['expires'] <= now())):
+            abort(404)
+        return send_image(store.asset(job['reference_image']), job['expires'])
+
     @app.get('/examples/<int:example_id>/image')
     @app.get('/examples/<int:example_id>/image/<slot>')
     @require()
@@ -724,7 +786,11 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                     store.asset(job['image'], job['temporary']).unlink(missing_ok=True)
                 if job['extra_image']:
                     store.asset(job['extra_image'], job['temporary']).unlink(missing_ok=True)
-                conn.execute("UPDATE jobs SET image=NULL,extra_image=NULL,prompt='',removed=1,error=NULL WHERE id=?", (job_id,))
+                if job['reference_image']:
+                    store.asset(job['reference_image']).unlink(missing_ok=True)
+                    store.asset(job['reference_image'] + THUMBNAIL_SUFFIX).unlink(missing_ok=True)
+                conn.execute("""UPDATE jobs SET image=NULL,extra_image=NULL,reference_image=NULL,prompt='',
+                    removed=1,error=NULL WHERE id=?""", (job_id,))
                 flash('任务内容已删除。')
         if can_manage('jobs'):
             return redirect(url_for('admin', tab='jobs', q=request.form.get('q', '')[:254],
@@ -923,9 +989,10 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                     if request.form.get('apply_existing'):
                         if days:
                             maximum = now() + days * 86400
-                            conn.execute('UPDATE jobs SET expires=CASE WHEN expires IS NULL THEN ? ELSE MIN(expires,?) END WHERE image IS NOT NULL', (maximum, maximum))
+                            conn.execute('''UPDATE jobs SET expires=CASE WHEN expires IS NULL THEN ? ELSE MIN(expires,?) END
+                                WHERE image IS NOT NULL OR reference_image IS NOT NULL''', (maximum, maximum))
                         else:
-                            conn.execute('UPDATE jobs SET expires=NULL,temporary=0 WHERE image IS NOT NULL')
+                            conn.execute('UPDATE jobs SET expires=NULL,temporary=0 WHERE image IS NOT NULL OR reference_image IS NOT NULL')
             if tab == 'users' and action == 'reset_password' and target == g.user['id']:
                 session.clear()
                 flash('密码已更新，请使用新密码重新登录。')

@@ -9,7 +9,7 @@
   <form class="card appearance-form" method="post" action="{{ url_for('change',tab='appearance') }}" enctype="multipart/form-data">{{ hidden() }}
     <h2>{{ t('登录页图片') }}</h2>
     <p class="small-text">{{ t('建议使用横向图片，PNG、JPEG 或 WebP，不超过 8 MB。') }}</p>
-    <div class="appearance-preview">{% if appearance.login_cover %}<img src="{{ url_for('site_cover', v=appearance.login_cover) }}" alt="{{ t('当前登录页图片') }}">{% else %}<img src="{{ url_for('static', filename='cover.jpg') }}" alt="{{ t('默认登录页图片') }}">{% endif %}</div>
+    <div class="appearance-preview">{% if appearance.login_cover %}<img src="{{ url_for('site_cover', v=appearance.login_cover) }}" alt="{{ t('当前登录页图片') }}">{% else %}<img src="{{ url_for('static', filename='cover.jpg', v=2) }}" alt="{{ t('默认登录页图片') }}">{% endif %}</div>
     <label>{{ t('更换图片') }}<input type="file" name="cover" accept="image/png,image/jpeg,image/webp"></label>
     <div class="form-actions"><button class="button primary" name="action" value="save">{{ t('上传并保存') }}</button></div>
   </form>
@@ -23,7 +23,7 @@
   <form class="card appearance-form" method="post" action="{{ url_for('change',tab='appearance') }}" enctype="multipart/form-data">{{ hidden() }}
     <h2>{{ t('浏览器图标') }}</h2>
     <p class="small-text">{{ t('显示在浏览器标签页，建议使用正方形图片。') }}</p>
-    <div class="appearance-preview icon-preview">{% if appearance.site_favicon %}<img src="{{ url_for('site_favicon', v=appearance.site_favicon) }}" alt="{{ t('当前浏览器图标') }}">{% else %}<img src="{{ url_for('static', filename='favicon.ico') }}" alt="{{ t('默认浏览器图标') }}">{% endif %}</div>
+    <div class="appearance-preview icon-preview">{% if appearance.site_favicon %}<img src="{{ url_for('site_favicon', v=appearance.site_favicon) }}" alt="{{ t('当前浏览器图标') }}">{% else %}<img src="{{ url_for('static', filename='favicon.ico', v=2) }}" alt="{{ t('默认浏览器图标') }}">{% endif %}</div>
     <label>{{ t('更换浏览器图标') }}<input type="file" name="favicon" accept="image/png,image/jpeg,image/webp"></label>
     <div class="form-actions"><button class="button primary" name="action" value="save">{{ t('上传并保存') }}</button></div>
   </form>

@@ -6,7 +6,7 @@
 {% from 'ui.html' import brand with context %}
 {% block notices %}{% endblock %}
 {% block content %}
-<div class="auth-art" aria-hidden="true">{% if site.login_cover %}<img src="{{ url_for('site_cover', v=site.login_cover) }}" alt="">{% else %}<img src="{{ url_for('static', filename='cover.jpg') }}" alt="">{% endif %}</div>
+<div class="auth-art" aria-hidden="true">{% if site.login_cover %}<img src="{{ url_for('site_cover', v=site.login_cover) }}" alt="">{% else %}<img src="{{ url_for('static', filename='cover.jpg', v=2) }}" alt="">{% endif %}</div>
 <section class="auth-panel">
   <div class="auth-panel-top">
     {{ brand(href=url_for('auth')) }}
