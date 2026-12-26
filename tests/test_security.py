@@ -49,6 +49,8 @@ class SecurityTests(unittest.TestCase):
         with anonymous.get('/static/i18n.js') as public_bundle:
             self.assertEqual(public_bundle.status_code, 200)
         self.assertEqual(anonymous.get('/static/STUDIO.JS').status_code, 404)
+        for path in ('/static/serve.py', '/static/.env', '/static/studio.js.map', '/static/private.txt'):
+            self.assertEqual(anonymous.get(path).status_code, 404, path)
 
         workspace = self.member.get('/')
         self.assertIn(b'studio.js', workspace.data)

@@ -33,6 +33,8 @@ DEFAULT_DATA = PROJECT_ROOT / 'instance'
 
 COOKIE = 'studio_access'
 SESSION_TTL = 12 * 60 * 60
+PUBLIC_STATIC_FILES = frozenset({'avatar.jpg', 'cover.jpg', 'favicon.ico', 'i18n.js',
+                                 'select-chevron.svg', 'studio-icon.png', 'studio.css'})
 USER_JOB_LIMIT = 12
 GALLERY_PAGE_SIZE = 18
 CHANNEL_ORDER = 'sort_order, vendor, id'
@@ -292,7 +294,11 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                 g.user = conn.execute('''SELECT users.* FROM users JOIN sessions ON users.id=sessions.user_id
                     WHERE sessions.token=? AND sessions.expires>? AND users.banned=0''', (g.token, now())).fetchone()
         if request.endpoint == 'static':
-            if request.view_args.get('filename', '').casefold() == 'studio.js' and not g.user:
+            filename = request.view_args.get('filename', '').casefold()
+            if filename == 'studio.js':
+                if not g.user:
+                    abort(404)
+            elif filename not in PUBLIC_STATIC_FILES:
                 abort(404)
             return
         with store.connection() as conn:
