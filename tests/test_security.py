@@ -77,6 +77,14 @@ class SecurityTests(unittest.TestCase):
             self.assertIn(b'frame-src https://challenges.cloudflare.com',
                           client.get('/login').headers['Content-Security-Policy'].encode())
 
+    def test_repeated_missing_routes_temporarily_block_scanner_ip(self):
+        client = self.app.test_client()
+        for index in range(60):
+            response = client.get(f'/not-a-real-route-{index}')
+            self.assertEqual(response.status_code, 404)
+        blocked = client.get('/login')
+        self.assertEqual(blocked.status_code, 429)
+
     def test_examples_are_renamed_reencoded_and_old_assets_preserved(self):
         original = self.image()
         self.post(self.admin, '/admin/examples', {'title':'safe','prompt':'safe','active':'1',

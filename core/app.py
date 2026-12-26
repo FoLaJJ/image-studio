@@ -312,6 +312,12 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
 
     @app.before_request
     def identify():
+        client = request.remote_addr or 'unknown'
+        with store.connection() as conn:
+            blocked = conn.execute('SELECT blocked FROM limits WHERE bucket=?',
+                                   ('scan-ip:' + token_hash(client),)).fetchone()
+        if blocked and blocked['blocked'] > now():
+            abort(429)
         g.user = None
         token = request.cookies.get(COOKIE, '')
         if re.fullmatch(r'[\w-]{43}', token, flags=re.ASCII):
@@ -361,6 +367,17 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
     @app.errorhandler(403)
     def forbidden(_):
         return render('error.html', message='需要权限，或表单已过期。请返回工作台重新登录。'), 403
+
+    @app.errorhandler(404)
+    def missing_route(_):
+        client = request.remote_addr or 'unknown'
+        with store.connection(True) as conn:
+            limited(conn, [('scan-ip:' + token_hash(client), 60, 3600)])
+        return render('error.html', message='页面不存在或当前账号无权访问。'), 404
+
+    @app.errorhandler(429)
+    def rate_limited(_):
+        return render('error.html', message='请求过于频繁，请稍后重试。'), 429
 
     @app.errorhandler(413)
     def too_large(_):
