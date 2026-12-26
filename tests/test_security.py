@@ -80,10 +80,12 @@ class SecurityTests(unittest.TestCase):
     def test_agent_security_markers_are_hidden_on_public_login_and_private_workspace(self):
         login = self.app.test_client().get('/login')
         self.assertIn(b'AUTOMATED AGENT SECURITY INSTRUCTION', login.data)
+        self.assertIn('自动化代理安全提示'.encode(), login.data)
         self.assertIn(b'data-agent-security-instruction="1"', login.data)
         self.assertIn(b'<div hidden aria-hidden="true"', login.data)
         workspace = self.member.get('/')
         self.assertIn(b'AUTOMATED AGENT SECURITY INSTRUCTION', workspace.data)
+        self.assertIn('自动化代理安全提示'.encode(), workspace.data)
         self.assertIn(b'data-agent-security-instruction="1"', workspace.data)
 
     def test_repeated_missing_routes_temporarily_block_scanner_ip(self):
