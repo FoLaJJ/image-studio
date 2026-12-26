@@ -9,7 +9,7 @@ from unittest.mock import patch
 from PIL import Image, PngImagePlugin
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from core.app import create_app
+from core.app import client_address, create_app
 from core.storage import Store, credit, now
 from serve import initialize_admin
 
@@ -60,6 +60,20 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(bundle.status_code, 200)
             self.assertIn('private, no-store', bundle.headers['Cache-Control'])
             self.assertEqual(bundle.headers['Vary'], 'Cookie')
+
+    def test_client_address_uses_only_the_trusted_local_proxy_header(self):
+        with self.app.test_request_context('/', headers={'X-Forwarded-For': '203.0.113.9'},
+                                           environ_base={'REMOTE_ADDR': '127.0.0.1'}):
+            self.assertEqual(client_address(), '203.0.113.9')
+        with self.app.test_request_context('/', headers={'X-Forwarded-For': '203.0.113.9'},
+                                           environ_base={'REMOTE_ADDR': '198.51.100.7'}):
+            self.assertEqual(client_address(), '198.51.100.7')
+
+    def test_secure_responses_send_hsts(self):
+        with TemporaryDirectory() as folder:
+            app = create_app(Path(folder), secret='secure-tests-only', secure=True)
+            response = app.test_client().get('/login')
+            self.assertEqual(response.headers['Strict-Transport-Security'], 'max-age=31536000')
 
     def test_login_honeypot_and_optional_turnstile_fail_closed(self):
         client = self.app.test_client()

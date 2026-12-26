@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 import hmac
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -277,6 +278,19 @@ class Worker:
         return True
 
 
+def client_address():
+    remote = request.remote_addr or ''
+    if remote in {'127.0.0.1', '::1'}:
+        for value in request.headers.get('X-Forwarded-For', '').split(','):
+            candidate = value.strip()
+            try:
+                ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            return candidate
+    return remote or 'unknown'
+
+
 def create_app(data=None, temporary=None, secret=None, start_worker=False, secure=True, prefix=''):
     data = Path(data or os.environ.get('STUDIO_DATA', DEFAULT_DATA))
     temporary = Path(temporary or os.environ.get('STUDIO_TEMP', data / 'runtime'))
@@ -288,7 +302,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
                       SESSION_COOKIE_NAME='studio_form', SESSION_COOKIE_PATH=prefix + '/')
     if prefix:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_prefix=1)
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_prefix=1)
     register_i18n(app, secure=secure, prefix=prefix)
     allowed_hosts = os.environ.get('STUDIO_ALLOWED_HOSTS', '').split()
     if allowed_hosts:
@@ -313,7 +327,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
 
     @app.before_request
     def identify():
-        client = request.remote_addr or 'unknown'
+        client = client_address()
         agent = request.headers.get('User-Agent', '').casefold()
         if any(marker in agent for marker in ('burpsuite', 'artex')):
             with store.connection(True) as conn:
@@ -368,6 +382,8 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        if secure:
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         return response
 
     @app.errorhandler(403)
@@ -376,7 +392,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
 
     @app.errorhandler(404)
     def missing_route(_):
-        client = request.remote_addr or 'unknown'
+        client = client_address()
         with store.connection(True) as conn:
             limited(conn, [('scan-ip:' + token_hash(client), 20, PERMANENT_BAN_SECONDS)])
         return render('error.html', message='页面不存在或当前账号无权访问。'), 404
@@ -427,7 +443,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             address = email_address()
         except ValueError as exc:
             return render('auth.html', joining=False, error=str(exc)), 400
-        client = request.remote_addr or 'unknown'
+        client = client_address()
         pair = 'login:' + token_hash(client + '|' + address)
         with store.connection(True) as conn:
             blocked = limited(conn, [(pair, 5, 900), ('login-ip:' + token_hash(client), 35, 900),
@@ -470,7 +486,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             if not hmac.compare_digest(code, current_code):
                 code = ''
             return registration_page(code)
-        client = request.remote_addr or 'unknown'
+        client = client_address()
         with store.connection(True) as conn:
             blocked = limited(conn, [('register:' + token_hash(client), 8, 900),
                                      ('register-scan:' + token_hash(client), 50, 86400)])

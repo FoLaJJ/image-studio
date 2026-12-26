@@ -30,6 +30,7 @@ class DeploymentSecurityTests(unittest.TestCase):
     def test_service_and_data_files_have_dedicated_principals_and_permissions(self):
         unit = (ROOT/'deploy/image-studio.service').read_text(encoding='utf-8')
         installer = (ROOT/'deploy/install.sh').read_text(encoding='utf-8')
+        proxy = (ROOT/'deploy/image-studio.nginx').read_text(encoding='utf-8')
         self.assertIn('User=image-studio',unit)
         for setting in ('NoNewPrivileges=true','ProtectSystem=strict','PrivateTmp=true','PrivateDevices=true','CapabilityBoundingSet=','ProtectKernelTunables=true','LockPersonality=true','RestrictSUIDSGID=true'):
             self.assertIn(setting,unit)
@@ -42,6 +43,10 @@ class DeploymentSecurityTests(unittest.TestCase):
         self.assertIn('mv -- "$backup/.venv" "$app/.venv"',installer)
         self.assertIn('UV_PYTHON_INSTALL_DIR="$app/python"',installer)
         self.assertIn('chmod -R a+rX "$app/python"',installer)
+        for setting in ('set_real_ip_from 127.0.0.1;', 'set_real_ip_from ::1;',
+                        'real_ip_header X-Forwarded-For;', 'real_ip_recursive on;',
+                        'proxy_set_header X-Forwarded-For $remote_addr;'):
+            self.assertIn(setting, proxy)
 
     def test_deployment_does_not_overwrite_an_existing_domain_vhost(self):
         setup = (ROOT/'deploy/setup.sh').read_text(encoding='utf-8')
