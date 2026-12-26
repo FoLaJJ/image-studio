@@ -40,6 +40,23 @@ class SecurityTests(unittest.TestCase):
         Image.new('RGB',(16,16),'blue').save(data, 'PNG', pnginfo=meta)
         return data.getvalue() + b'<script>appended-payload</script>'
 
+    def test_studio_bundle_is_only_referenced_and_served_for_authenticated_users(self):
+        anonymous = self.app.test_client()
+        login = anonymous.get('/login')
+        self.assertEqual(login.status_code, 200)
+        self.assertNotIn(b'studio.js', login.data)
+        self.assertEqual(anonymous.get('/static/studio.js').status_code, 404)
+        with anonymous.get('/static/i18n.js') as public_bundle:
+            self.assertEqual(public_bundle.status_code, 200)
+        self.assertEqual(anonymous.get('/static/STUDIO.JS').status_code, 404)
+
+        workspace = self.member.get('/')
+        self.assertIn(b'studio.js', workspace.data)
+        with self.member.get('/static/studio.js') as bundle:
+            self.assertEqual(bundle.status_code, 200)
+            self.assertIn('private, no-store', bundle.headers['Cache-Control'])
+            self.assertEqual(bundle.headers['Vary'], 'Cookie')
+
     def test_examples_are_renamed_reencoded_and_old_assets_preserved(self):
         original = self.image()
         self.post(self.admin, '/admin/examples', {'title':'safe','prompt':'safe','active':'1',

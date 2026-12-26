@@ -284,8 +284,6 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
 
     @app.before_request
     def identify():
-        if request.endpoint == 'static':
-            return
         g.user = None
         token = request.cookies.get(COOKIE, '')
         if re.fullmatch(r'[\w-]{43}', token, flags=re.ASCII):
@@ -293,6 +291,10 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             with store.connection() as conn:
                 g.user = conn.execute('''SELECT users.* FROM users JOIN sessions ON users.id=sessions.user_id
                     WHERE sessions.token=? AND sessions.expires>? AND users.banned=0''', (g.token, now())).fetchone()
+        if request.endpoint == 'static':
+            if request.view_args.get('filename', '').casefold() == 'studio.js' and not g.user:
+                abort(404)
+            return
         with store.connection() as conn:
             g.site = site_settings(conn)
         if request.method == 'POST':
@@ -308,7 +310,10 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
 
     @app.after_request
     def headers(response):
-        if not getattr(g, 'image_response', False) and request.endpoint != 'static':
+        if request.endpoint == 'static' and request.view_args.get('filename', '').casefold() == 'studio.js':
+            response.headers['Cache-Control'] = 'private, no-store'
+            response.headers['Vary'] = 'Cookie'
+        elif not getattr(g, 'image_response', False) and request.endpoint != 'static':
             response.headers['Cache-Control'] = 'private, no-store'
         response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         response.headers['Referrer-Policy'] = 'no-referrer'
