@@ -424,7 +424,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
         client = request.remote_addr or 'unknown'
         pair = 'login:' + token_hash(client + '|' + address)
         with store.connection(True) as conn:
-            blocked = limited(conn, [(pair, 5, 864000), ('login-ip:' + token_hash(client), 35, 900),
+            blocked = limited(conn, [(pair, 5, 900), ('login-ip:' + token_hash(client), 35, 900),
                                      ('login-account:' + token_hash(address), 8, 900),
                                      ('login-scan:' + token_hash(client), 80, 86400)])
             if request.form.get('website', '').strip():

@@ -96,7 +96,7 @@ class StudioTests(unittest.TestCase):
         locked = self.post(self.user, '/login', dict(email='admin@example.test', password='admin-password-123'))
         self.assertEqual(locked.status_code, 429)
         with self.store.connection() as conn:
-            self.assertGreater(conn.execute("SELECT MAX(blocked) FROM limits").fetchone()[0], now() + 863000)
+            self.assertGreater(conn.execute("SELECT MAX(blocked) FROM limits").fetchone()[0], now() + 890)
 
     def test_queue_retention_role_points_and_deletion(self):
         self.login()
