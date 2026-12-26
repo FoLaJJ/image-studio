@@ -117,6 +117,8 @@ summary { overflow-wrap: anywhere; font-weight: 650; }
 .auth-content > .subtle { margin-bottom: 20px; }
 .auth-content button.primary { width: 100%; min-height: 46px; margin-top: 14px; }
 .auth-content label { margin-top: 15px; }
+.auth-trap { position:absolute !important; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; margin:0 !important; }
+.cf-turnstile { margin-top: 14px; min-height: 65px; }
 .auth-link { margin-top: 18px; font-size: 13px; }
 
 /* Navigation and account */

@@ -24,9 +24,12 @@
       {% if joining %}<p class="subtle signup-domain-hint" id="signup-domain-hint">{% if domains %}{{ t('支持') }} {{ domains | join('、') }}{% if 'edu.cn' in domains %}{{ t('（含学校子域名）') }}{% endif %}{% else %}{{ t('管理员已暂停新用户注册。') }}{% endif %}</p>{% endif %}
       <label>{{ t('密码') }}<input name="password" type="password" autocomplete="{{ 'new-password' if joining else 'current-password' }}" {% if joining %}minlength="12"{% endif %} maxlength="128" required></label>
       {% if joining %}<label>{{ t('注册码') }}<input name="registration_code" class="code-input" spellcheck="false" autocapitalize="characters" autocomplete="off" value="{{ registration_code or '' }}" required></label>{% endif %}
+      <label class="auth-trap" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+      {% if turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-action="{{ 'register' if joining else 'login' }}"></div>{% endif %}
       <button class="primary">{{ t('注册并进入工作台') if joining else t('登录工作台') }}</button>
     </form>
     <p class="auth-link"><a href="{{ url_for('auth' if joining else 'register') }}">{{ t('返回登录') if joining else t('使用注册码注册') }}</a></p>
   </div>
 </section>
 {% endblock %}
+{% block extra_head %}{% if turnstile_site_key %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" defer></script>{% endif %}{% endblock %}

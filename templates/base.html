@@ -13,6 +13,7 @@
   <script id="ui-catalog" type="application/json">{{ (english_catalog if language == 'en' else {})|tojson }}</script>
   <script src="{{ url_for('static', filename='i18n.js', v='27') }}" defer></script>
   {% if g.user %}<script src="{{ url_for('static', filename='studio.js', v='29') }}" defer></script>{% endif %}
+  {% block extra_head %}{% endblock %}
 </head>
 {% from 'ui.html' import brand, avatar with context %}
 <body class="{% block body_class %}{% endblock %}{{ ' has-sidebar' if g.user else '' }}">

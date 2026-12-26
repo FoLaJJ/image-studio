@@ -1,8 +1,10 @@
 """Security boundary and localization regressions using isolated local data."""
 import io
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from PIL import Image, PngImagePlugin
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -58,6 +60,22 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(bundle.status_code, 200)
             self.assertIn('private, no-store', bundle.headers['Cache-Control'])
             self.assertEqual(bundle.headers['Vary'], 'Cookie')
+
+    def test_login_honeypot_and_optional_turnstile_fail_closed(self):
+        client = self.app.test_client()
+        trap = self.post(client, '/login', {'email': 'admin@example.test', 'password': 'isolated-test-password',
+                                            'website': 'bot-filled-this'})
+        self.assertEqual(trap.status_code, 429)
+        with self.store.connection() as conn:
+            self.assertIsNotNone(conn.execute("SELECT 1 FROM limits WHERE bucket LIKE 'login-bot:%'").fetchone())
+
+        with patch.dict(os.environ, {'STUDIO_TURNSTILE_SITE_KEY': 'public-test-key',
+                                     'STUDIO_TURNSTILE_SECRET_KEY': 'private-test-key'}):
+            missing = self.post(client, '/login', {'email': 'admin@example.test', 'password': 'isolated-test-password'})
+            self.assertEqual(missing.status_code, 403)
+            self.assertIn(b'cf-turnstile', client.get('/login').data)
+            self.assertIn(b'frame-src https://challenges.cloudflare.com',
+                          client.get('/login').headers['Content-Security-Policy'].encode())
 
     def test_examples_are_renamed_reencoded_and_old_assets_preserved(self):
         original = self.image()

@@ -11,6 +11,8 @@ import re
 import secrets
 from shutil import copyfile
 import threading
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from flask import (Flask, abort, flash as flask_flash, g, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
@@ -35,6 +37,7 @@ COOKIE = 'studio_access'
 SESSION_TTL = 12 * 60 * 60
 PUBLIC_STATIC_FILES = frozenset({'avatar.jpg', 'cover.jpg', 'favicon.ico', 'i18n.js',
                                  'select-chevron.svg', 'studio-icon.png', 'studio.css'})
+TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
 USER_JOB_LIMIT = 12
 GALLERY_PAGE_SIZE = 18
 CHANNEL_ORDER = 'sort_order, vendor, id'
@@ -157,6 +160,28 @@ def limited(conn, buckets):
             ON CONFLICT(bucket) DO UPDATE SET started=excluded.started,hits=excluded.hits,blocked=excluded.blocked''',
                      (bucket, started, count, ban))
     return blocked
+
+
+def turnstile_config():
+    site_key = os.environ.get('STUDIO_TURNSTILE_SITE_KEY', '').strip()
+    secret_key = os.environ.get('STUDIO_TURNSTILE_SECRET_KEY', '').strip()
+    return site_key, secret_key
+
+
+def verify_turnstile(token, remote_addr, expected_action):
+    site_key, secret_key = turnstile_config()
+    if not site_key and not secret_key:
+        return True
+    if not site_key or not secret_key or not token:
+        return False
+    payload = urlencode({'secret': secret_key, 'response': token, 'remoteip': remote_addr or ''}).encode()
+    try:
+        with urlopen(Request(TURNSTILE_VERIFY_URL, data=payload, method='POST'), timeout=5) as response:
+            result = json.loads(response.read())
+    except (OSError, ValueError, TypeError):
+        return None
+    return bool(result.get('success') and result.get('action') == expected_action
+                and result.get('hostname') == request.host.split(':', 1)[0])
 
 
 class Worker:
@@ -282,7 +307,8 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
     @app.context_processor
     def management_context():
         return dict(admin_nav=ADMIN_NAV, can_manage=can_manage, admin_permissions=admin_permissions,
-                    today=reward_day().isoformat(), site_name=site_name, site=getattr(g, 'site', {}))
+                    today=reward_day().isoformat(), site_name=site_name, site=getattr(g, 'site', {}),
+                    turnstile_site_key=(turnstile_config()[0] if all(turnstile_config()) else ''))
 
     @app.before_request
     def identify():
@@ -321,7 +347,11 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             response.headers['Vary'] = 'Cookie'
         elif not getattr(g, 'image_response', False) and request.endpoint != 'static':
             response.headers['Cache-Control'] = 'private, no-store'
-        response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        policy = "default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        site_key, secret_key = turnstile_config()
+        if site_key and secret_key:
+            policy += "; script-src-elem 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com"
+        response.headers['Content-Security-Policy'] = policy
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['X-Frame-Options'] = 'DENY'
@@ -377,16 +407,26 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
         client = request.remote_addr or 'unknown'
         pair = 'login:' + token_hash(client + '|' + address)
         with store.connection(True) as conn:
-            blocked = limited(conn, [(pair, 5, 864000), ('login-ip:' + token_hash(client), 35, 900)])
+            blocked = limited(conn, [(pair, 5, 864000), ('login-ip:' + token_hash(client), 35, 900),
+                                     ('login-account:' + token_hash(address), 8, 900),
+                                     ('login-scan:' + token_hash(client), 80, 86400)])
+            if request.form.get('website', '').strip():
+                limited(conn, [('login-bot:' + token_hash(client), 3, 86400)])
+                blocked = True
             user = conn.execute('SELECT * FROM users WHERE email=?', (address,)).fetchone()
         if blocked:
             return render('auth.html', joining=False, error='尝试过多，请稍后重试。'), 429
+        challenge = verify_turnstile(request.form.get('cf-turnstile-response', ''), client, 'login')
+        if challenge is None:
+            return render('auth.html', joining=False, error='安全验证暂时不可用，请稍后重试。'), 503
+        if not challenge:
+            return render('auth.html', joining=False, error='请完成安全验证后重试。'), 403
         password = request.form.get('password', '')
         correct = len(password) <= 128 and check_password_hash(user['password'] if user else DUMMY_PASSWORD, password)
         if not correct or not user or user['banned']:
             return render('auth.html', joining=False, error='邮箱或密码错误，或账号不可用。'), 401
         with store.connection(True) as conn:
-            conn.execute('DELETE FROM limits WHERE bucket=?', (pair,))
+            conn.execute('DELETE FROM limits WHERE bucket IN (?,?)', (pair, 'login-account:' + token_hash(address)))
         return set_login(user['id'], redirect(url_for('workspace'), code=303), user['password'])
 
     @app.route('/register', methods=['GET', 'POST'])
@@ -407,10 +447,20 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             if not hmac.compare_digest(code, current_code):
                 code = ''
             return registration_page(code)
+        client = request.remote_addr or 'unknown'
         with store.connection(True) as conn:
-            blocked = limited(conn, [('register:' + token_hash(request.remote_addr or 'unknown'), 8, 900)])
+            blocked = limited(conn, [('register:' + token_hash(client), 8, 900),
+                                     ('register-scan:' + token_hash(client), 50, 86400)])
+            if request.form.get('website', '').strip():
+                limited(conn, [('register-bot:' + token_hash(client), 3, 86400)])
+                blocked = True
         if blocked:
             return registration_page(error='注册尝试过多，请稍后重试。', status=429)
+        challenge = verify_turnstile(request.form.get('cf-turnstile-response', ''), client, 'register')
+        if challenge is None:
+            return registration_page(error='安全验证暂时不可用，请稍后重试。', status=503)
+        if not challenge:
+            return registration_page(error='请完成安全验证后重试。', status=403)
         try:
             address = email_address()
             password = new_password()

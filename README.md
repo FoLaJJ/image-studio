@@ -44,6 +44,10 @@ include /etc/nginx/snippets/image-studio.conf;
 
 升级直接重跑同一条命令，数据和图片在 `/var/lib/image-studio/`，不会被覆盖。
 
+### 登录防护
+
+登录和注册默认启用 IP 与账号双重限速、失败锁定和隐藏蜜罐字段。需要图形挑战时，可在 Cloudflare Turnstile 添加本站域名，然后把 `STUDIO_TURNSTILE_SITE_KEY` 和 `STUDIO_TURNSTILE_SECRET_KEY` 写入 `/etc/image-studio/studio.env`，每行一个变量并保持文件权限 `0600`，之后运行 `sudo systemctl restart image-studio`。两项都配置后登录和注册会要求完成 Turnstile 验证；任一项缺失时不会显示挑战组件。
+
 让 Agent 帮忙时，把这句话改好发过去：
 
 > 直接帮我安装这个项目，并告诉我管理员的初始化账密。项目地址：`<仓库或发布包链接>`；服务器：`<用户@地址>`；网站地址：`https://<你的域名>`。
