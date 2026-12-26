@@ -9,7 +9,7 @@ from waitress import serve
 from werkzeug.security import generate_password_hash
 
 from core.app import DEFAULT_DATA, EMAIL, create_app
-from core.storage import Store, now
+from core.storage import Store, now, token_hash
 
 
 def initialize_admin(store, email='admin@studio.local'):
@@ -29,14 +29,27 @@ def initialize_admin(store, email='admin@studio.local'):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['serve', 'admin', 'init'])
+    parser.add_argument('action', choices=['serve', 'admin', 'init', 'unban-ip'])
     parser.add_argument('--email')
+    parser.add_argument('--ip')
     parser.add_argument('--reveal-password', action='store_true', help='Display the generated one-time password when initializing')
     parser.add_argument('--port', type=int, default=8091)
     parser.add_argument('--prefix', default='/studio')
     parser.add_argument('--http', action='store_true', help='Allow a loopback-only browser without HTTPS')
     args = parser.parse_args()
-    if args.action == 'init':
+    if args.action == 'unban-ip':
+        if not args.ip or len(args.ip) > 64:
+            parser.error('unban-ip requires a valid --ip value')
+        if hasattr(os, 'geteuid') and os.geteuid() != 0:
+            parser.error('Run unban-ip with sudo')
+        data = Path(os.environ.get('STUDIO_DATA', DEFAULT_DATA))
+        store = Store(data, Path(os.environ.get('STUDIO_TEMP', data / 'runtime')))
+        digest = token_hash(args.ip)
+        with store.connection(True) as conn:
+            removed = conn.execute('DELETE FROM limits WHERE bucket IN (?,?)',
+                                   ('scan-ip:' + digest, 'ua-ban:' + digest)).rowcount
+        print('IP ban removed.' if removed else 'No matching IP ban was found.')
+    elif args.action == 'init':
         data = Path(os.environ.get('STUDIO_DATA', DEFAULT_DATA))
         store = Store(data, Path(os.environ.get('STUDIO_TEMP', data / 'runtime')))
         result = initialize_admin(store, (args.email or 'admin@studio.local').strip().casefold())

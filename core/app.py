@@ -38,6 +38,7 @@ SESSION_TTL = 12 * 60 * 60
 PUBLIC_STATIC_FILES = frozenset({'avatar.jpg', 'cover.jpg', 'favicon.ico', 'i18n.js',
                                  'select-chevron.svg', 'studio-icon.png', 'studio.css'})
 TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
+PERMANENT_BAN_SECONDS = 100 * 365 * 86400
 USER_JOB_LIMIT = 12
 GALLERY_PAGE_SIZE = 18
 CHANNEL_ORDER = 'sort_order, vendor, id'
@@ -313,10 +314,15 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
     @app.before_request
     def identify():
         client = request.remote_addr or 'unknown'
+        agent = request.headers.get('User-Agent', '').casefold()
+        if any(marker in agent for marker in ('burpsuite', 'artex')):
+            with store.connection(True) as conn:
+                limited(conn, [('ua-ban:' + token_hash(client), 1, PERMANENT_BAN_SECONDS)])
+            abort(403)
         with store.connection() as conn:
-            blocked = conn.execute('SELECT blocked FROM limits WHERE bucket=?',
-                                   ('scan-ip:' + token_hash(client),)).fetchone()
-        if blocked and blocked['blocked'] > now():
+            blocked = conn.execute('SELECT MAX(blocked) AS blocked FROM limits WHERE bucket IN (?,?)',
+                                   ('scan-ip:' + token_hash(client), 'ua-ban:' + token_hash(client))).fetchone()
+        if blocked and blocked['blocked'] and blocked['blocked'] > now():
             abort(429)
         g.user = None
         token = request.cookies.get(COOKIE, '')
@@ -372,7 +378,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
     def missing_route(_):
         client = request.remote_addr or 'unknown'
         with store.connection(True) as conn:
-            limited(conn, [('scan-ip:' + token_hash(client), 60, 3600)])
+            limited(conn, [('scan-ip:' + token_hash(client), 20, PERMANENT_BAN_SECONDS)])
         return render('error.html', message='页面不存在或当前账号无权访问。'), 404
 
     @app.errorhandler(429)

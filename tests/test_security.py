@@ -79,11 +79,18 @@ class SecurityTests(unittest.TestCase):
 
     def test_repeated_missing_routes_temporarily_block_scanner_ip(self):
         client = self.app.test_client()
-        for index in range(60):
+        for index in range(20):
             response = client.get(f'/not-a-real-route-{index}')
             self.assertEqual(response.status_code, 404)
         blocked = client.get('/login')
         self.assertEqual(blocked.status_code, 429)
+
+    def test_scanner_user_agents_are_permanently_blocked(self):
+        client = self.app.test_client()
+        blocked = client.get('/login', headers={'User-Agent': 'ARTEX scanner'})
+        self.assertEqual(blocked.status_code, 403)
+        blocked_again = client.get('/login', headers={'User-Agent': 'ordinary browser'})
+        self.assertEqual(blocked_again.status_code, 429)
 
     def test_examples_are_renamed_reencoded_and_old_assets_preserved(self):
         original = self.image()
