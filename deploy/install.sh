@@ -171,6 +171,7 @@ trap - ERR
 # Install the website-only firewall jail after Nginx has created its access log.
 bash "$stage/deploy/install-scan-guard.sh" "$stage"
 rm -f -- "$backup/studio.sqlite3"
+rm -f -- "$backup/studio.env"
 
 # Retire modules from the previous flat installation only after the new service is healthy.
 for name in app.py billing.py capabilities.py moderation.py providers.py reports.py storage.py schema.sql; do
