@@ -10,8 +10,9 @@ from PIL import Image, PngImagePlugin
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from core.app import client_address, create_app
+from core.secrets import SecretBox
 from core.storage import Store, credit, now
-from serve import initialize_admin
+from serve import initialize_admin, protect_config_secrets
 
 
 class SecurityTests(unittest.TestCase):
@@ -74,6 +75,51 @@ class SecurityTests(unittest.TestCase):
             app = create_app(Path(folder), secret='secure-tests-only', secure=True)
             response = app.test_client().get('/login')
             self.assertEqual(response.headers['Strict-Transport-Security'], 'max-age=31536000')
+
+    def test_secret_box_encrypts_authenticates_and_rejects_wrong_key(self):
+        with TemporaryDirectory() as folder:
+            first = SecretBox(Path(folder) / 'first.key')
+            second = SecretBox(Path(folder) / 'second.key')
+            ciphertext = first.encrypt('provider-secret-example')
+            self.assertTrue(ciphertext.startswith('enc:v1:'))
+            self.assertNotIn('provider-secret-example', ciphertext)
+            self.assertEqual(first.decrypt(ciphertext), 'provider-secret-example')
+            with self.assertRaises(RuntimeError):
+                second.decrypt(ciphertext)
+
+    def test_protect_config_secrets_removes_plaintext_and_keeps_values_readable(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            key_file = root / 'channel-secrets.key'
+            env_file = root / 'studio.env'
+            env_file.write_text('STUDIO_SECRET=flask-secret-value\nSTUDIO_TURNSTILE_SECRET_KEY=turnstile-secret-value\nSTUDIO_TURNSTILE_SITE_KEY=public-site-key\n', encoding='utf-8')
+            self.assertTrue(protect_config_secrets(env_file, key_file))
+            stored = env_file.read_text(encoding='utf-8')
+            self.assertNotIn('flask-secret-value', stored)
+            self.assertNotIn('turnstile-secret-value', stored)
+            self.assertIn('STUDIO_TURNSTILE_SITE_KEY=public-site-key', stored)
+            values = dict(line.split('=', 1) for line in stored.splitlines())
+            box = SecretBox(key_file)
+            self.assertEqual(box.decrypt(values['STUDIO_SECRET_ENC']), 'flask-secret-value')
+            self.assertEqual(box.decrypt(values['STUDIO_TURNSTILE_SECRET_KEY_ENC']), 'turnstile-secret-value')
+            self.assertFalse(protect_config_secrets(env_file, key_file))
+
+    def test_channel_keys_and_registration_code_are_encrypted_in_database(self):
+        with self.store.connection(True) as conn:
+            conn.execute("INSERT INTO channels(title,protocol,base_url,api_key,auth,model,cost,edit,params,active) VALUES('test','images','https://provider.example','raw-provider-key','bearer','test-image',1,'no','{}',1)")
+        self.store = Store(Path(self.temp.name), Path(self.temp.name) / 'runtime')
+        with self.store.connection() as conn:
+            stored_key = conn.execute("SELECT api_key FROM channels WHERE title='test'").fetchone()['api_key']
+            stored_code = conn.execute("SELECT value FROM settings WHERE key='registration_code'").fetchone()['value']
+            self.assertTrue(stored_key.startswith('enc:v1:'))
+            self.assertTrue(stored_code.startswith('enc:v1:'))
+            self.assertNotIn('raw-provider-key', stored_key)
+            for name in ('studio.sqlite3', 'studio.sqlite3-wal'):
+                artifact = Path(self.temp.name) / name
+                if artifact.exists():
+                    self.assertNotIn(b'raw-provider-key', artifact.read_bytes())
+            self.assertEqual(self.store.channel(conn.execute("SELECT * FROM channels WHERE title='test'").fetchone())['api_key'], 'raw-provider-key')
+            self.assertEqual(self.store.registration(conn)[0], self.store.secrets.decrypt(stored_code))
 
     def test_login_honeypot_and_optional_turnstile_fail_closed(self):
         client = self.app.test_client()
@@ -330,6 +376,7 @@ class SecurityTests(unittest.TestCase):
                 conn.execute("INSERT INTO moderation_events(id,user_id,rule_name,action,created,penalty) VALUES(74,1,'existing rule','block',?,0)", (now(),))
                 for table,column in (('users','permissions'),('examples','mode'),('rewards','starts_on'),('rewards','ends_on'),('moderation_rules','penalty'),('moderation_events','penalty')):
                     conn.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
+            self.assertEqual((root / 'channel-secrets.key').stat().st_size, 32)
             Store(root,root/'runtime')
             with first.connection() as conn:
                 row=conn.execute('SELECT id,title,prompt,image,mode FROM examples WHERE id=41').fetchone()

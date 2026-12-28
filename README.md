@@ -48,6 +48,12 @@ include /etc/nginx/snippets/image-studio.conf;
 
 登录和注册默认启用 IP 与账号双重限速、失败锁定和隐藏蜜罐字段。同一 IP 十分钟内累计超过 10 次（第 11 次）404 会永久封禁；User-Agent 含 `BurpSuite` 或 `ARTEX` 也会触发应用内永久封禁。常规部署会自动安装网站专用 Fail2ban 规则，对 404 扫描 IP 同时封禁服务器 80/443 端口；SSH 的 22 端口不受这条网站规则影响。误封后在服务器执行 `sudo bash /opt/image-studio/deploy/unban-ip.sh 需要解封的IP`，同时清除应用和网站防火墙封禁。
 
+### 密钥存储
+
+渠道 API Key、注册邀请码、Flask `STUDIO_SECRET` 和可选 Turnstile 私钥使用 AES-256-GCM 加密；前三类敏感值在数据库或环境文件中以认证密文保存。部署主密钥单独存放于 `/etc/image-studio/channel-secrets.key`，权限为 `0640 root:image-studio`。首次启动和升级时会自动加密旧明文，并压实 SQLite/WAL 清理旧页中的可恢复明文。管理员密码使用不可逆 scrypt 哈希；登录 token 在数据库中只存 SHA-256 哈希。
+
+此方案使用 AES-256-GCM，不是后量子密钥交换；ML-KEM 不能替代同机应用读取密钥所需的本地根密钥。加密密钥与数据库在同一服务器上：窃取单独的数据库文件时不能直接解密，但取得 root 权限或同时读到数据库与密钥的攻击者仍可解密。请把 `/etc/image-studio/channel-secrets.key` 纳入受控离线备份；丢失该密钥将无法恢复渠道 API Key、注册邀请码或解密配置项。
+
 需要图形挑战时，可在 Cloudflare Turnstile 添加本站域名，然后把 `STUDIO_TURNSTILE_SITE_KEY` 和 `STUDIO_TURNSTILE_SECRET_KEY` 写入 `/etc/image-studio/studio.env`，每行一个变量并保持文件权限 `0600`，之后运行 `sudo systemctl restart image-studio`。两项都配置后登录和注册会要求完成 Turnstile 验证；任一项缺失时不会显示挑战组件。
 
 让 Agent 帮忙时，把这句话改好发过去：

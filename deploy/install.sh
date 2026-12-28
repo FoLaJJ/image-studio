@@ -45,14 +45,31 @@ install -d -m 700 -o "$service" -g "$service" /var/lib/image-studio
 if ! test -s "$config/studio.env"; then
     python3 -c 'import secrets; print("STUDIO_SECRET=" + secrets.token_urlsafe(48))' > "$config/studio.env"
 fi
+if ! test -s "$config/channel-secrets.key"; then
+    install -o root -g root -m 600 /dev/null "$config/channel-secrets.key"
+    python3 -c 'import os; p="/etc/image-studio/channel-secrets.key"; f=os.open(p,os.O_WRONLY|os.O_TRUNC); os.write(f,os.urandom(32)); os.close(f)'
+fi
+test "$(wc -c < "$config/channel-secrets.key")" -eq 32
 chmod 600 "$config/studio.env"
-chown root:root "$config/studio.env" "$config"
-chown root:root "$config/studio.env" "$config" "$app"
+chmod 640 "$config/channel-secrets.key"
+chown root:root "$config/studio.env"
+chown root:"$service" "$config/channel-secrets.key" "$config"
+chmod 750 "$config"
+chown root:root "$config/studio.env" "$app"
 chmod 755 "$app"
 
 previously_running=false
 if systemctl is-active --quiet "$service"; then previously_running=true; fi
 backup="$(mktemp -d "$config/release-backup.XXXXXXXX")"
+if test -f "$config/studio.env"; then
+    cp -p -- "$config/studio.env" "$backup/studio.env"
+    chmod 600 "$backup/studio.env"
+fi
+if test -s /var/lib/image-studio/studio.sqlite3; then
+    python3 -c 'import sqlite3,sys; source=sqlite3.connect(sys.argv[1],timeout=30); target=sqlite3.connect(sys.argv[2]); source.backup(target); target.close(); source.close()' \
+        /var/lib/image-studio/studio.sqlite3 "$backup/studio.sqlite3"
+    chmod 600 "$backup/studio.sqlite3"
+fi
 release=(core templates static docs serve.py requirements.txt README.md)
 for entry in "${release[@]}"; do
     if test -e "$app/$entry"; then cp -a -- "$app/$entry" "$backup/$entry"; fi
@@ -62,6 +79,7 @@ if test -f "$snippet"; then cp -p -- "$snippet" "$backup/snippet"; fi
 rollback() {
     trap - ERR
     echo "Installation failed. Restoring files from $backup" >&2
+    systemctl stop "$service" || true
     for entry in "${release[@]}"; do
         rm -rf -- "$app/$entry"
         if test -e "$backup/$entry"; then cp -a -- "$backup/$entry" "$app/$entry"; fi
@@ -74,6 +92,13 @@ rollback() {
     fi
     if test -f "$backup/unit"; then cp -p -- "$backup/unit" "$unit"; else rm -f -- "$unit"; fi
     if test -f "$backup/snippet"; then cp -p -- "$backup/snippet" "$snippet"; else rm -f -- "$snippet"; fi
+    if test -f "$backup/studio.env"; then
+        install -o root -g root -m 600 "$backup/studio.env" "$config/studio.env"
+    fi
+    if test -f "$backup/studio.sqlite3"; then
+        install -o "$service" -g "$service" -m 600 "$backup/studio.sqlite3" /var/lib/image-studio/studio.sqlite3
+        rm -f /var/lib/image-studio/studio.sqlite3-wal /var/lib/image-studio/studio.sqlite3-shm
+    fi
     systemctl daemon-reload
     if "$previously_running"; then systemctl restart "$service"; else systemctl stop "$service" || true; fi
     nginx -t && systemctl reload nginx
@@ -107,6 +132,10 @@ done
 for file in serve.py requirements.txt README.md; do
     install -m 644 "$stage/$file" "$app/$file"
 done
+# Encrypt root-owned application and optional Turnstile secrets before service startup.
+STUDIO_CHANNEL_KEY_FILE="$config/channel-secrets.key" \
+    "$app/.venv/bin/python" "$app/serve.py" protect-secrets \
+    --env-file "$config/studio.env" --key-file "$config/channel-secrets.key"
 # Runtime data is the only service-writable tree. Source and dependencies belong to root.
 chown -R root:root "$app/core" "$app/templates" "$app/static" "$app/docs" "$app/.venv"
 chmod -R a+rX "$app/core" "$app/templates" "$app/static" "$app/docs" "$app/.venv"
@@ -127,6 +156,7 @@ if ! curl -fsS --retry 15 --retry-connrefused --retry-delay 1 --max-time 4 \
 fi
 curl -fsS http://127.0.0.1:8091/static/studio.css -o /dev/null
 runuser -u "$service" -- env STUDIO_DATA=/var/lib/image-studio STUDIO_TEMP=/run/image-studio \
+    STUDIO_CHANNEL_KEY_FILE=/etc/image-studio/channel-secrets.key \
     "$app/.venv/bin/python" "$app/serve.py" init --email "${STUDIO_ADMIN_EMAIL:-admin@studio.local}" --reveal-password
 old_env="$backup/.venv"
 if test -d "$old_env"; then
@@ -140,6 +170,7 @@ trap - ERR
 
 # Install the website-only firewall jail after Nginx has created its access log.
 bash "$stage/deploy/install-scan-guard.sh" "$stage"
+rm -f -- "$backup/studio.sqlite3"
 
 # Retire modules from the previous flat installation only after the new service is healthy.
 for name in app.py billing.py capabilities.py moderation.py providers.py reports.py storage.py schema.sql; do

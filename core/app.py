@@ -26,6 +26,7 @@ from .moderation import apply_rule, matches, normalized, suspend
 from .providers import (AUTH, DEFAULT_ENDPOINTS, MAX_UPLOAD, PROTOCOLS, SIZE_PRESETS, UPSTREAM_SAFETY_ERROR, ProviderError,
                        edit_support, endpoint_path, generate, https_url, image_bytes, list_models, uploaded_image, validate_channel)
 from .reports import summarize
+from .secrets import SecretBox
 from .i18n import register_i18n, translate
 from .storage import (SITE_ASSET_KEYS, Store, credit, failure, grant_rewards, new_id, new_registration_code, now,
                       reward_day, token_hash)
@@ -166,8 +167,25 @@ def limited(conn, buckets):
 
 def turnstile_config():
     site_key = os.environ.get('STUDIO_TURNSTILE_SITE_KEY', '').strip()
-    secret_key = os.environ.get('STUDIO_TURNSTILE_SECRET_KEY', '').strip()
+    secret_key = os.environ.get('STUDIO_TURNSTILE_SECRET_KEY_ENC', '').strip()
+    if secret_key:
+        secret_key = channel_secret_box().decrypt(secret_key)
+    else:
+        secret_key = os.environ.get('STUDIO_TURNSTILE_SECRET_KEY', '').strip()
     return site_key, secret_key
+
+
+def channel_secret_box():
+    key_file = Path(os.environ.get('STUDIO_CHANNEL_KEY_FILE',
+                                   Path(os.environ.get('STUDIO_DATA', DEFAULT_DATA)) / 'channel-secrets.key'))
+    return SecretBox(key_file)
+
+
+def application_secret():
+    encrypted = os.environ.get('STUDIO_SECRET_ENC', '').strip()
+    if encrypted:
+        return channel_secret_box().decrypt(encrypted)
+    return os.environ['STUDIO_SECRET']
 
 
 def verify_turnstile(token, remote_addr, expected_action):
@@ -220,7 +238,7 @@ class Worker:
             if not job:
                 return False
             user = conn.execute('SELECT banned FROM users WHERE id=?', (job['user_id'],)).fetchone()
-            channel = conn.execute('SELECT * FROM channels WHERE id=? AND active=1', (job['channel_id'],)).fetchone()
+            channel = store.channel(conn.execute('SELECT * FROM channels WHERE id=? AND active=1', (job['channel_id'],)).fetchone())
             if user['banned'] or not channel:
                 failure(conn, job, '账号或渠道当前不可用')
                 return True
@@ -265,8 +283,9 @@ class Worker:
                 if not parameters.get('probe'):
                     grant_rewards(conn, job['user_id'], 'generate', job['id'])
                 elif source:
-                    conn.execute('UPDATE channels SET capability=? WHERE id=? AND protocol=? AND base_url=? AND model=? AND params=? AND api_key=? AND auth=?',
-                                 ('yes', channel['id'], channel['protocol'], channel['base_url'], channel['model'], channel['params'], channel['api_key'], channel['auth']))
+                    current = store.channel(conn.execute('SELECT * FROM channels WHERE id=?', (channel['id'],)).fetchone())
+                    if current and all(current[name] == channel[name] for name in ('protocol', 'base_url', 'model', 'params', 'api_key', 'auth')):
+                        conn.execute('UPDATE channels SET capability=? WHERE id=?', ('yes', channel['id']))
         except Exception as exc:
             for filename in filenames:
                 store.asset(filename, temporary).unlink(missing_ok=True)
@@ -297,7 +316,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
     store = Store(data, temporary)
     app = Flask(__name__, template_folder=str(PROJECT_ROOT / 'templates'),
                 static_folder=str(PROJECT_ROOT / 'static'))
-    app.config.update(SECRET_KEY=secret or os.environ['STUDIO_SECRET'], MAX_CONTENT_LENGTH=2 * MAX_UPLOAD + 128 * 1024,
+    app.config.update(SECRET_KEY=secret or application_secret(), MAX_CONTENT_LENGTH=2 * MAX_UPLOAD + 128 * 1024,
                       MAX_FORM_MEMORY_SIZE=256 * 1024, MAX_FORM_PARTS=28, SESSION_COOKIE_SECURE=secure,
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
                       SESSION_COOKIE_NAME='studio_form', SESSION_COOKIE_PATH=prefix + '/')
@@ -619,7 +638,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             default_model = conn.execute("SELECT value FROM settings WHERE key='default_model'").fetchone()
             channels = [dict(id=row['id'], title=row['title'], cost=row['cost'], edit=edit_support(row)[0],
                              vendor=row['vendor'] or '其他渠道', controls=capabilities(row))
-                        for row in conn.execute(f'SELECT * FROM channels WHERE active=1 ORDER BY {CHANNEL_ORDER}')]
+                        for row in (store.channel(item) for item in conn.execute(f'SELECT * FROM channels WHERE active=1 ORDER BY {CHANNEL_ORDER}'))]
             example_id = request.args.get('example', type=int) if view == 'create' else None
             selected_example = conn.execute('SELECT prompt FROM examples WHERE active=1 AND id=?', (example_id,)).fetchone() if example_id is not None else None
             day = reward_day().isoformat()
@@ -684,7 +703,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                 if source_path and not source_path.is_file():
                     raise ValueError('参考图已失效，请重新选择。')
                 editing = bool(source or source_path)
-                channel = conn.execute('SELECT * FROM channels WHERE id=? AND active=1', (channel_id,)).fetchone()
+                channel = store.channel(conn.execute('SELECT * FROM channels WHERE id=? AND active=1', (channel_id,)).fetchone())
                 if not channel or (editing and not probe and not edit_support(channel)[0]):
                     raise ValueError('所选渠道不可用或尚未启用图生图')
                 validate_options(channel,size,selected or {},count)
@@ -924,7 +943,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
         values['status'] = status
         with store.connection() as conn:
             if tab == 'channels':
-                values['channels'] = [(row, edit_support(row)) for row in conn.execute(f'SELECT * FROM channels ORDER BY {CHANNEL_ORDER}')]
+                values['channels'] = [(row, edit_support(row)) for row in (store.channel(item) for item in conn.execute(f'SELECT * FROM channels ORDER BY {CHANNEL_ORDER}'))]
                 preference = conn.execute("SELECT value FROM settings WHERE key='default_model'").fetchone()
                 values['default_model'] = preference['value'] if preference else ''
                 grouped = {}
@@ -993,7 +1012,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
             refresh = request.form.get('refresh_models') == '1'
             reuse = whole_number('reuse_id',0,2**31-1) if request.form.get('reuse_id') else 0
             with store.connection() as conn:
-                previous = conn.execute('SELECT * FROM channels WHERE id=?', (target or reuse,)).fetchone()
+                previous = store.channel(conn.execute('SELECT * FROM channels WHERE id=?', (target or reuse,)).fetchone())
             if previous and not key and previous['base_url'] == base and previous['auth'] == auth:
                 key = previous['api_key']
             cache_key = hashlib.sha256(json.dumps([protocol, base, auth, key, path], separators=(',', ':')).encode()).hexdigest()
@@ -1064,7 +1083,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                     if action == 'display_order':
                         update_display_order(conn)
                     else:
-                        update_channel(conn, target, action)
+                        update_channel(conn, store, target, action)
                 elif tab == 'users':
                     update_user(conn, target, action, g.user['id'])
                 elif tab == 'examples':
@@ -1075,7 +1094,8 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
                     update_moderation(conn,target,action)
                 elif tab == 'registration':
                     if action == 'rotate':
-                        conn.execute("UPDATE settings SET value=? WHERE key='registration_code'", (new_registration_code(),))
+                        conn.execute("UPDATE settings SET value=? WHERE key='registration_code'",
+                                     (store.secrets.encrypt(new_registration_code()),))
                     elif action == 'save_domains':
                         save_registration_domains(conn)
                     elif action == 'save':
@@ -1147,12 +1167,12 @@ def generate_batch(channel,prompt,source,size,selected,count):
     return images,totals,len(measures)
 
 
-def update_channel(conn, target, action):
+def update_channel(conn, store, target, action):
     if action == 'delete':
         conn.execute('DELETE FROM channels WHERE id=?', (target,))
         conn.execute("DELETE FROM settings WHERE key='default_model' AND value=?", (str(target),))
         return
-    current = conn.execute('SELECT * FROM channels WHERE id=?', (target,)).fetchone() if target else None
+    current = store.channel(conn.execute('SELECT * FROM channels WHERE id=?', (target,)).fetchone()) if target else None
     title = form_text('title', 90)
     protocol = form_text('protocol', 20)
     base = form_text('base_url', 1024).rstrip('/')
@@ -1165,7 +1185,7 @@ def update_channel(conn, target, action):
     paths = {name:endpoint_path(value) for name in DEFAULT_ENDPOINTS[protocol]
              if (value:=form_text('endpoint_'+name,270,False))}
     reuse = whole_number('reuse_id',0,2**31-1) if request.form.get('reuse_id') else 0
-    connection = current or (conn.execute('SELECT * FROM channels WHERE id=?', (reuse,)).fetchone() if reuse else None)
+    connection = current or (store.channel(conn.execute('SELECT * FROM channels WHERE id=?', (reuse,)).fetchone()) if reuse else None)
     if connection and not key:
         if connection['base_url'] != base or connection['auth'] != auth:
             raise ValueError('变更 API 地址或鉴权方式时，请重新输入密钥')
@@ -1204,11 +1224,12 @@ def update_channel(conn, target, action):
     image_input_rate_text = form_text('image_input_rate', 28, False)
     cached_rate = rate(cached_rate_text) if cached_rate_text else None
     image_input_rate = rate(image_input_rate_text) if image_input_rate_text else None
-    values = (title, protocol, base, key, auth, model, whole_number('cost', 0, 100000), edit, json.dumps(options),
+    encrypted_key = store.encrypt_channel_key(key)
+    values = (title, protocol, base, encrypted_key, auth, model, whole_number('cost', 0, 100000), edit, json.dumps(options),
               int(request.form.get('active') == '1'))
     if current:
         old = tuple(current[name] for name in ('protocol','base_url','api_key','auth','model','params'))
-        recent = (values[1], values[2], values[3], values[4], values[5], values[8])
+        recent = (values[1], values[2], key, values[4], values[5], values[8])
         capability = current['capability'] if old == recent and json.loads(current['endpoints']) == paths else ''
         conn.execute('''UPDATE channels SET title=?,protocol=?,base_url=?,api_key=?,auth=?,model=?,cost=?,edit=?,params=?,active=?,capability=?
                         WHERE id=?''', (*values, capability, target))
@@ -1225,7 +1246,7 @@ def update_channel(conn, target, action):
         raise ValueError('批量模型列表格式无效') from None
     if not isinstance(bulk_models, list) or len(bulk_models) > 100 or any(not isinstance(item, str) or not item or len(item) > 180 for item in bulk_models):
         raise ValueError('批量模型列表无效')
-    source = conn.execute('SELECT * FROM channels WHERE id=?', (target,)).fetchone()
+    source = store.channel(conn.execute('SELECT * FROM channels WHERE id=?', (target,)).fetchone())
     for model_id in dict.fromkeys(bulk_models):
         if model_id == model:
             continue
@@ -1235,6 +1256,7 @@ def update_channel(conn, target, action):
         duplicate['title'] = title[:max(1, 90 - len(suffix))] + suffix
         duplicate['model'] = model_id
         duplicate['capability'] = ''
+        duplicate['api_key'] = encrypted_key
         conn.execute('''INSERT INTO channels(title,protocol,base_url,api_key,auth,model,cost,edit,params,active,capability,
             billing,currency,image_rate,input_rate,output_rate,dimensions,vendor,website,capabilities,endpoints,call_rate,batch_mode,
             resolution_rates,cached_input_rate,image_input_rate)
@@ -1244,7 +1266,7 @@ def update_channel(conn, target, action):
                 'call_rate','batch_mode','resolution_rates','cached_input_rate','image_input_rate')))
     if request.form.get('sync_connection') and vendor:
         conn.execute('UPDATE channels SET base_url=?,api_key=?,auth=? WHERE vendor=? AND id<>?',
-                     (base, key, auth, vendor, target))
+                     (base, encrypted_key, auth, vendor, target))
 
 
 def update_display_order(conn):

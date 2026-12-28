@@ -22,7 +22,7 @@ class DeploymentSecurityTests(unittest.TestCase):
 
     def test_direct_dependencies_are_minimal_and_use_patched_image_library(self):
         lines = [line.strip() for line in (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines() if line.strip()]
-        self.assertEqual(lines, ['Flask==3.1.3','waitress==3.0.2','Pillow==13.0.0'])
+        self.assertEqual(lines, ['Flask==3.1.3','waitress==3.0.2','Pillow==13.0.0','cryptography==50.0.2'])
 
     def test_python_modules_have_no_unused_direct_imports(self):
         roots = {'Flask','waitress','PIL'}
@@ -48,6 +48,12 @@ class DeploymentSecurityTests(unittest.TestCase):
         for setting in ('NoNewPrivileges=true','ProtectSystem=strict','PrivateTmp=true','PrivateDevices=true','CapabilityBoundingSet=','ProtectKernelTunables=true','LockPersonality=true','RestrictSUIDSGID=true'):
             self.assertIn(setting,unit)
         self.assertIn('chmod 600 "$config/studio.env"',installer)
+        self.assertIn('chmod 640 "$config/channel-secrets.key"',installer)
+        self.assertIn('chown root:"$service" "$config/channel-secrets.key" "$config"',installer)
+        self.assertIn('STUDIO_CHANNEL_KEY_FILE=/etc/image-studio/channel-secrets.key',unit)
+        self.assertIn('STUDIO_CHANNEL_KEY_FILE=/etc/image-studio/channel-secrets.key',installer)
+        self.assertIn('STUDIO_CHANNEL_KEY_FILE=/etc/image-studio/channel-secrets.key',
+                      (ROOT/'deploy/unban-ip.sh').read_text(encoding='utf-8'))
         self.assertIn('chown -R root:root "$app/core"',installer)
         self.assertIn('uv pip install',installer)
         self.assertIn('--managed-python --python 3.13',installer)

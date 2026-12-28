@@ -10,6 +10,7 @@ WorkingDirectory=/var/lib/image-studio
 EnvironmentFile=/etc/image-studio/studio.env
 Environment=STUDIO_DATA=/var/lib/image-studio
 Environment=STUDIO_TEMP=/run/image-studio
+Environment=STUDIO_CHANNEL_KEY_FILE=/etc/image-studio/channel-secrets.key
 Environment=TZ=Asia/Shanghai
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=HOME=/var/lib/image-studio

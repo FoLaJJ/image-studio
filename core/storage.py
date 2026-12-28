@@ -2,12 +2,14 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
+import os
 from pathlib import Path
 import secrets
 import sqlite3
 import time
 
 from .thumbnails import THUMBNAIL_SUFFIX
+from .secrets import SecretBox
 
 ROOT = Path(__file__).resolve().parent
 POINTS_TIMEZONE = timezone(timedelta(hours=8))
@@ -36,10 +38,13 @@ class Store:
         self.path = Path(path)
         self.temporary = Path(temporary)
         self.images = self.path / 'images'
+        key_file = Path(os.environ.get('STUDIO_CHANNEL_KEY_FILE', self.path / 'channel-secrets.key'))
+        self.secrets = SecretBox(key_file)
         for directory in (self.path, self.temporary, self.images):
             directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         with self.connection() as conn:
             conn.executescript((ROOT / 'schema.sql').read_text(encoding='utf-8'))
+        secrets_migrated = False
         with self.connection(True) as conn:
             if conn.execute("INSERT OR IGNORE INTO settings VALUES ('moderation_seeded','1')").rowcount:
                 conn.executemany("INSERT INTO moderation_rules(title,terms,action,active) VALUES(?,?,'block',1)", (
@@ -86,6 +91,25 @@ class Store:
                         WHEN 'gemini' THEN '{"generate":"/models/{model}:generateContent","edit":"/models/{model}:generateContent","models":"/models"}'
                         WHEN 'responses' THEN '{"generate":"/responses","edit":"/responses","models":"/models"}'
                         ELSE '{}' END''')
+            for row in conn.execute('SELECT id,api_key FROM channels').fetchall():
+                encrypted = self.secrets.encrypt(row['api_key'])
+                if encrypted != row['api_key']:
+                    conn.execute('UPDATE channels SET api_key=? WHERE id=?', (encrypted, row['id']))
+                    secrets_migrated = True
+            code = conn.execute("SELECT value FROM settings WHERE key='registration_code'").fetchone()
+            encrypted_code = self.secrets.encrypt(code['value'])
+            if encrypted_code != code['value']:
+                conn.execute("UPDATE settings SET value=? WHERE key='registration_code'", (encrypted_code,))
+                secrets_migrated = True
+        if secrets_migrated:
+            conn = sqlite3.connect(self.path / 'studio.sqlite3', timeout=30)
+            try:
+                conn.execute('PRAGMA secure_delete=ON')
+                conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                conn.execute('VACUUM')
+                conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            finally:
+                conn.close()
 
     @contextmanager
     def connection(self, write=False):
@@ -107,6 +131,16 @@ class Store:
         if not name or Path(name).name != name or '\\' in name or name in {'.', '..'}:
             raise ValueError('无效的图片标识')
         return (self.temporary if temporary else self.images) / name
+
+    def channel(self, row):
+        if row is None:
+            return None
+        values = dict(row)
+        values['api_key'] = self.secrets.decrypt(values['api_key'])
+        return values
+
+    def encrypt_channel_key(self, value):
+        return self.secrets.encrypt(value)
 
     def cleanup(self):
         stamp = now()
@@ -145,7 +179,7 @@ class Store:
 
     def registration(self, conn):
         config = dict(conn.execute("SELECT key,value FROM settings WHERE key IN ('registration_code','registration_points')").fetchall())
-        return config['registration_code'], int(config['registration_points'])
+        return self.secrets.decrypt(config['registration_code']), int(config['registration_points'])
 
 
 def credit(conn, user, amount, reason, actor=None):

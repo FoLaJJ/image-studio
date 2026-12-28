@@ -9,7 +9,38 @@ from waitress import serve
 from werkzeug.security import generate_password_hash
 
 from core.app import DEFAULT_DATA, EMAIL, create_app
+from core.secrets import SecretBox
 from core.storage import Store, now, token_hash
+
+
+def protect_config_secrets(env_file, key_file):
+    path = Path(env_file)
+    box = SecretBox(Path(key_file))
+    lines = path.read_text(encoding='utf-8').splitlines()
+    protected = {'STUDIO_SECRET', 'STUDIO_TURNSTILE_SECRET_KEY'}
+    output = []
+    changed = False
+    for line in lines:
+        name, separator, value = line.partition('=')
+        if separator and name in protected:
+            output.append(name + '_ENC=' + box.encrypt(value.strip().strip('"').strip("'")))
+            changed = True
+        elif separator and name.endswith('_ENC'):
+            output.append(line)
+        elif separator and name in {item + '_ENC' for item in protected}:
+            output.append(line)
+        else:
+            output.append(line)
+    if changed:
+        temporary = path.with_name(path.name + '.next')
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as target:
+            target.write('\n'.join(output) + '\n')
+            target.flush()
+            os.fsync(target.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    return changed
 
 
 def initialize_admin(store, email='admin@studio.local'):
@@ -29,15 +60,24 @@ def initialize_admin(store, email='admin@studio.local'):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['serve', 'admin', 'init', 'unban-ip'])
+    parser.add_argument('action', choices=['serve', 'admin', 'init', 'unban-ip', 'protect-secrets'])
     parser.add_argument('--email')
     parser.add_argument('--ip')
+    parser.add_argument('--env-file')
+    parser.add_argument('--key-file')
     parser.add_argument('--reveal-password', action='store_true', help='Display the generated one-time password when initializing')
     parser.add_argument('--port', type=int, default=8091)
     parser.add_argument('--prefix', default='/studio')
     parser.add_argument('--http', action='store_true', help='Allow a loopback-only browser without HTTPS')
     args = parser.parse_args()
-    if args.action == 'unban-ip':
+    if args.action == 'protect-secrets':
+        if not args.env_file or not args.key_file:
+            parser.error('protect-secrets requires --env-file and --key-file')
+        if hasattr(os, 'geteuid') and os.geteuid() != 0:
+            parser.error('Run protect-secrets with sudo')
+        protect_config_secrets(args.env_file, args.key_file)
+        print('Sensitive environment values protected.')
+    elif args.action == 'unban-ip':
         if not args.ip or len(args.ip) > 64:
             parser.error('unban-ip requires a valid --ip value')
         if hasattr(os, 'geteuid') and os.geteuid() != 0:
