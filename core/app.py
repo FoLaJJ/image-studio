@@ -394,7 +394,7 @@ def create_app(data=None, temporary=None, secret=None, start_worker=False, secur
     def missing_route(_):
         client = client_address()
         with store.connection(True) as conn:
-            limited(conn, [('scan-ip:' + token_hash(client), 20, PERMANENT_BAN_SECONDS)])
+            limited(conn, [('scan-ip:' + token_hash(client), 11, PERMANENT_BAN_SECONDS)])
         return render('error.html', message='页面不存在或当前账号无权访问。'), 404
 
     @app.errorhandler(429)

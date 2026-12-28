@@ -1,3 +1,6 @@
+# Server-scope logging includes both application and Nginx-generated 404 responses.
+access_log /var/log/nginx/image-studio-security.log combined;
+
 location = /favicon.ico {
     alias /opt/image-studio/static/favicon.ico;
 }

@@ -46,7 +46,7 @@ include /etc/nginx/snippets/image-studio.conf;
 
 ### 登录防护
 
-登录和注册默认启用 IP 与账号双重限速、失败锁定和隐藏蜜罐字段。同一 IP 十分钟内触发 20 次不存在页面会永久封禁；User-Agent 含 `BurpSuite` 或 `ARTEX` 也会永久封禁。误封后在服务器执行 `sudo env STUDIO_DATA=/var/lib/image-studio STUDIO_TEMP=/run/image-studio /opt/image-studio/.venv/bin/python /opt/image-studio/serve.py unban-ip --ip 需要解封的IP`。
+登录和注册默认启用 IP 与账号双重限速、失败锁定和隐藏蜜罐字段。同一 IP 十分钟内累计超过 10 次（第 11 次）404 会永久封禁；User-Agent 含 `BurpSuite` 或 `ARTEX` 也会触发应用内永久封禁。常规部署会自动安装网站专用 Fail2ban 规则，对 404 扫描 IP 同时封禁服务器 80/443 端口；SSH 的 22 端口不受这条网站规则影响。误封后在服务器执行 `sudo bash /opt/image-studio/deploy/unban-ip.sh 需要解封的IP`，同时清除应用和网站防火墙封禁。
 
 需要图形挑战时，可在 Cloudflare Turnstile 添加本站域名，然后把 `STUDIO_TURNSTILE_SITE_KEY` 和 `STUDIO_TURNSTILE_SECRET_KEY` 写入 `/etc/image-studio/studio.env`，每行一个变量并保持文件权限 `0600`，之后运行 `sudo systemctl restart image-studio`。两项都配置后登录和注册会要求完成 Turnstile 验证；任一项缺失时不会显示挑战组件。
 
@@ -105,3 +105,22 @@ include /etc/nginx/snippets/image-studio.conf;
 管理员也可以把部分后台功能授权给普通用户协管，但用户管理和账号权限不能授权。
 
 MIT License，详见 [LICENSE](LICENSE)。
+
+
+### Nginx directory-scan protection
+
+The normal installer automatically enables the dedicated `image-studio-404` Fail2ban jail. It reads `/var/log/nginx/image-studio-security.log`, counting actual HTTP 404 responses, including missing paths outside `/studio/`. Eleven responses from the same real client IP within 600 seconds permanently block that IP on TCP ports 80 and 443. The existing SSH jail and port 22 are unchanged. Ban records persist in the Fail2ban database and are restored when its service starts. Only new log entries are counted when enabling this jail.
+
+Inspect the website jail:
+
+```bash
+sudo fail2ban-client status image-studio-404
+```
+
+Remove both the website firewall ban and the application ban:
+
+```bash
+sudo bash /opt/image-studio/deploy/unban-ip.sh 203.0.113.10
+```
+
+Replace the example with the actual IP address. Several users behind one router, school gateway, or mobile carrier may share an IP, so one scanner can also block its neighbors. A firewall ban affects all websites served through ports 80/443 on this machine. Requests returning 200, redirects, 401, or 403 do not increase this jail's 404 count. Fail2ban reads logs asynchronously; the firewall ban can follow the eleventh response by a few seconds. Application guards cover `/studio/` immediately on subsequent requests. This feature requires a systemd-based Ubuntu/Debian host and Nginx; it is not a Windows development firewall.

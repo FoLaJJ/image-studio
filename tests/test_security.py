@@ -102,13 +102,28 @@ class SecurityTests(unittest.TestCase):
         self.assertIn('自动化代理安全提示'.encode(), workspace.data)
         self.assertIn(b'data-agent-security-instruction="1"', workspace.data)
 
-    def test_repeated_missing_routes_temporarily_block_scanner_ip(self):
+    def test_eleventh_missing_route_permanently_blocks_only_scanner_ip(self):
         client = self.app.test_client()
-        for index in range(20):
+        for index in range(10):
             response = client.get(f'/not-a-real-route-{index}')
             self.assertEqual(response.status_code, 404)
+        self.assertEqual(client.get('/login').status_code, 200)
+        self.assertEqual(client.get('/not-a-real-route-11').status_code, 404)
         blocked = client.get('/login')
         self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(client.get('/login', environ_overrides={'REMOTE_ADDR': '192.0.2.12'}).status_code, 200)
+        with self.store.connection() as conn:
+            row = conn.execute("SELECT blocked FROM limits WHERE bucket LIKE 'scan-ip:%'").fetchone()
+            self.assertGreater(row['blocked'], now() + 99 * 365 * 86400)
+
+    def test_missing_route_window_resets_after_ten_minutes(self):
+        client = self.app.test_client()
+        with patch('core.app.now', return_value=2000000000):
+            for index in range(10):
+                self.assertEqual(client.get(f'/window-test-{index}').status_code, 404)
+        with patch('core.app.now', return_value=2000000601):
+            self.assertEqual(client.get('/window-test-next').status_code, 404)
+            self.assertEqual(client.get('/login').status_code, 200)
 
     def test_scanner_user_agents_are_permanently_blocked(self):
         client = self.app.test_client()

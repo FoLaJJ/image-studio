@@ -12,7 +12,8 @@ service=image-studio
 
 for path in core/app.py core/schema.sql serve.py templates/base.html static/studio.css requirements.txt \
             README.md docs/screenshots/login.jpg docs/screenshots/workspace.jpg docs/screenshots/channels.jpg \
-            deploy/image-studio.service deploy/image-studio.nginx; do
+            deploy/image-studio.service deploy/image-studio.nginx deploy/install-scan-guard.sh \
+            deploy/image-studio-404.filter.conf deploy/image-studio-404.jail.conf deploy/unban-ip.sh; do
     test -f "$stage/$path"
 done
 exec 9>/run/lock/image-studio-install.lock
@@ -136,6 +137,9 @@ fi
 systemctl reload nginx
 systemctl enable "$service" >/dev/null
 trap - ERR
+
+# Install the website-only firewall jail after Nginx has created its access log.
+bash "$stage/deploy/install-scan-guard.sh" "$stage"
 
 # Retire modules from the previous flat installation only after the new service is healthy.
 for name in app.py billing.py capabilities.py moderation.py providers.py reports.py storage.py schema.sql; do

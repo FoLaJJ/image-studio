@@ -1,4 +1,5 @@
 import ast
+import configparser
 from pathlib import Path
 import unittest
 
@@ -7,6 +8,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DeploymentSecurityTests(unittest.TestCase):
+    def test_nginx_scan_jail_matches_application_threshold_without_touching_ssh(self):
+        settings = configparser.ConfigParser(interpolation=None)
+        settings.read(ROOT / 'deploy/image-studio-404.jail.conf', encoding='utf-8')
+        jail = settings['image-studio-404']
+        self.assertEqual(jail.getint('findtime'), 600)
+        self.assertEqual(jail.getint('maxretry'), 11)
+        self.assertEqual(jail.getint('bantime'), -1)
+        self.assertIn('port="80,443"', jail['action'])
+        self.assertNotIn('22', jail['action'])
+        proxy = (ROOT / 'deploy/image-studio.nginx').read_text(encoding='utf-8')
+        self.assertIn('access_log /var/log/nginx/image-studio-security.log combined;', proxy)
+
     def test_direct_dependencies_are_minimal_and_use_patched_image_library(self):
         lines = [line.strip() for line in (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines() if line.strip()]
         self.assertEqual(lines, ['Flask==3.1.3','waitress==3.0.2','Pillow==13.0.0'])
