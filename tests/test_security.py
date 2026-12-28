@@ -87,6 +87,17 @@ class SecurityTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 second.decrypt(ciphertext)
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX file mode check')
+    def test_secret_key_rejects_permissions_for_other_users_but_allows_service_group(self):
+        with TemporaryDirectory() as folder:
+            key = Path(folder) / 'channel-secrets.key'
+            SecretBox(key)
+            os.chmod(key, 0o640)
+            self.assertEqual(len(SecretBox(key).key), 32)
+            os.chmod(key, 0o644)
+            with self.assertRaises(RuntimeError):
+                SecretBox(key)
+
     def test_protect_config_secrets_removes_plaintext_and_keeps_values_readable(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

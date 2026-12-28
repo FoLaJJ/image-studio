@@ -21,7 +21,7 @@ class SecretBox:
             self.key = self.path.read_bytes()
             if len(self.key) != KEY_SIZE:
                 raise RuntimeError(f'Invalid secret key file: {self.path}')
-            if os.name == 'posix' and stat.S_IMODE(self.path.stat().st_mode) & 0o077:
+            if os.name == 'posix' and stat.S_IMODE(self.path.stat().st_mode) & 0o027:
                 raise RuntimeError(f'Secret key file is too permissive: {self.path}')
         else:
             self.key = os.urandom(KEY_SIZE)
